@@ -284,3 +284,19 @@ fieldset.segmentado input:focus-visible + span { outline: 2px solid var(--azul);
   .barra-reparto { bottom: 8px; }
   .aviso { bottom: 24px; }
 }
+
+/* ---------- Cuentas: registro, recuperación, admin ---------- */
+.solo-admin { display: none; }
+body.es-admin .solo-admin { display: inline-flex; }
+.enlaces-login {
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px;
+  margin-top: 16px; font-size: .9rem;
+}
+.codigo-grande {
+  margin: 16px 0; padding: 16px; border: 2px dashed var(--azul); border-radius: 12px;
+  font: 700 1.3rem/1.4 ui-monospace, Consolas, monospace; letter-spacing: .08em;
+  text-align: center; word-break: break-all; user-select: all;
+}
+.codigo { font-family: ui-monospace, Consolas, monospace; letter-spacing: .04em; }
+.casilla { display: flex; align-items: center; gap: 8px; margin: 16px 0; cursor: pointer; }
+.casilla input { width: 20px; height: 20px; }

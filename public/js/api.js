@@ -12,9 +12,15 @@ export async function api(ruta, { metodo = 'GET', datos } = {}) {
   }
   const res = await fetch('/api' + ruta, opciones);
   const json = await res.json().catch(() => ({}));
-  if (res.status === 401 && ruta !== '/login') {
+  const publicas = ['/login', '/registro', '/recuperar', '/cuenta/contrasena'];
+  if (res.status === 401 && !publicas.includes(ruta)) {
     location.hash = '#/login';
     throw new Error(json.error || 'Inicia sesión.');
+  }
+  // Con contraseña temporal, el servidor solo deja cambiarla
+  if (res.status === 403 && json.debe_cambiar) {
+    location.hash = '#/cambiar-contrasena';
+    throw new Error(json.error);
   }
   if (!res.ok) throw new Error(json.error || `Error ${res.status}`);
   return json;

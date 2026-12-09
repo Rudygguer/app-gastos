@@ -1,0 +1,17 @@
+# Configuración para publicar en Render (plan gratis).
+# Render lee este archivo cuando creas el servicio con "Blueprint".
+services:
+  - type: web
+    name: app-gastos
+    runtime: node
+    plan: free
+    region: virginia          # cerca de Supabase (us-east-1)
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /api/salud
+    autoDeploy: true          # cada vez que subes cambios a GitHub, se publica sola
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: DATABASE_URL     # la conexión a Supabase: la pegas tú en Render (es secreta)
+        sync: false

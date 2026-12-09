@@ -123,8 +123,47 @@ function itemMovimiento(m) {
 // PANTALLAS
 // ===========================================================================
 
+// ---------------------------------------------------------------------------
+// Cuenta: quién inició sesión (se pide una vez al servidor y se guarda aquí)
+// ---------------------------------------------------------------------------
+let yo = null;
+function ponerYo(datos) {
+  yo = datos;
+  document.body.classList.toggle('es-admin', Boolean(yo?.es_admin));
+}
+
+const MIN_CONTRASENA = 12;
+const campoContrasena = (extra = {}) => h('input', {
+  type: 'password', required: true, minlength: MIN_CONTRASENA, autocomplete: 'new-password', ...extra,
+});
+const AYUDA_CONTRASENA = `Mínimo ${MIN_CONTRASENA} caracteres. Tip: una frase fácil de recordar, como "mercado-gatos-quincena-azul".`;
+
+/** Revisa que las dos contraseñas coincidan antes de enviarlas. */
+function coinciden(a, b) {
+  if (a.value !== b.value) throw new Error('Las dos contraseñas no coinciden.');
+}
+
+/**
+ * Muestra el código de recuperación UNA sola vez, con un botón para copiarlo.
+ * Solo deja continuar cuando la persona marca que ya lo guardó.
+ */
+function pantallaCodigoRecuperacion(codigo, { titulo: t = 'Guarda tu código de recuperación', destino = '#/' } = {}) {
+  const casilla = h('input', { type: 'checkbox' });
+  const seguir = h('button', { type: 'button', class: 'boton boton-primario boton-ancho', disabled: true,
+    onclick: () => { location.hash = destino; } }, 'Continuar');
+  casilla.addEventListener('change', () => { seguir.disabled = !casilla.checked; });
+  return h('div', { class: 'tarjeta login' },
+    h('h1', {}, t),
+    h('p', {}, 'Si algún día olvidas tu contraseña, con este código creas una nueva. ',
+      h('strong', {}, 'No se vuelve a mostrar'), ': guárdalo con una foto, en papel o en tu gestor de contraseñas.'),
+    h('div', { class: 'codigo-grande' }, codigo),
+    h('button', { type: 'button', class: 'boton', onclick: () => navigator.clipboard?.writeText(codigo).then(() => aviso('Código copiado.')) }, 'Copiar código'),
+    h('label', { class: 'casilla' }, casilla, ' Ya guardé mi código de recuperación'),
+    seguir);
+}
+
 async function vistaLogin() {
-  document.body.classList.add('sin-sesion');
+  ponerYo(null);
   const usuario = h('input', { name: 'usuario', autocomplete: 'username', required: true, autofocus: true });
   const contrasena = h('input', { name: 'contrasena', type: 'password', autocomplete: 'current-password', required: true });
   const boton = h('button', { type: 'submit', class: 'boton boton-primario boton-ancho' }, 'Entrar');
@@ -133,9 +172,8 @@ async function vistaLogin() {
     onsubmit: (e) => {
       e.preventDefault();
       conCarga(boton, async () => {
-        await api('/login', { metodo: 'POST', datos: { usuario: usuario.value, contrasena: contrasena.value } });
-        document.body.classList.remove('sin-sesion');
-        location.hash = '#/';
+        ponerYo(await api('/login', { metodo: 'POST', datos: { usuario: usuario.value, contrasena: contrasena.value } }));
+        location.hash = yo.debe_cambiar ? '#/cambiar-contrasena' : '#/';
       });
     },
   },
@@ -143,8 +181,224 @@ async function vistaLogin() {
   h('p', { class: 'sutil' }, 'Bolsillos y quincenas'),
   campo('Usuario', usuario),
   campo('Contraseña', contrasena),
-  boton);
+  boton,
+  h('div', { class: 'enlaces-login' },
+    h('a', { href: '#/recuperar' }, 'Olvidé mi contraseña'),
+    h('a', { href: '#/registro' }, 'Tengo un código de invitación')));
   return form;
+}
+
+async function vistaRegistro(params) {
+  const codigo = h('input', { required: true, autocomplete: 'off', placeholder: 'GASTOS-XXXX-XXXX', value: params.get('codigo') || '' });
+  const usuario = h('input', { required: true, autocomplete: 'username', minlength: 3, maxlength: 30, pattern: '[a-zA-Z0-9._\\-]{3,30}' });
+  const contrasena = campoContrasena();
+  const repetir = campoContrasena();
+  const boton = h('button', { type: 'submit', class: 'boton boton-primario boton-ancho' }, 'Crear mi cuenta');
+  const contenedor = h('div', {});
+  contenedor.append(h('form', {
+    class: 'tarjeta login',
+    onsubmit: (e) => {
+      e.preventDefault();
+      conCarga(boton, async () => {
+        coinciden(contrasena, repetir);
+        const r = await api('/registro', { metodo: 'POST', datos: { codigo: codigo.value, usuario: usuario.value, contrasena: contrasena.value } });
+        ponerYo(null); // se vuelve a pedir /yo al continuar
+        contenedor.replaceChildren(pantallaCodigoRecuperacion(r.codigo_recuperacion, { titulo: `¡Bienvenido/a, ${r.usuario}!` }));
+      });
+    },
+  },
+  h('h1', {}, 'Crear cuenta'),
+  h('p', { class: 'sutil' }, 'Necesitas un código de invitación de alguien que ya use la app.'),
+  campo('Código de invitación', codigo),
+  campo('Usuario', usuario, '3 a 30 letras o números, sin espacios. Lo usarás para entrar.'),
+  campo('Contraseña', contrasena, AYUDA_CONTRASENA),
+  campo('Repite la contraseña', repetir),
+  boton,
+  h('div', { class: 'enlaces-login' }, h('a', { href: '#/login' }, 'Ya tengo cuenta: entrar'))));
+  return contenedor;
+}
+
+async function vistaRecuperar() {
+  const usuario = h('input', { required: true, autocomplete: 'username' });
+  const codigo = h('input', { required: true, autocomplete: 'off', placeholder: 'XXXX-XXXX-XXXX-XXXX' });
+  const nueva = campoContrasena();
+  const repetir = campoContrasena();
+  const boton = h('button', { type: 'submit', class: 'boton boton-primario boton-ancho' }, 'Cambiar contraseña');
+  const contenedor = h('div', {});
+  contenedor.append(h('form', {
+    class: 'tarjeta login',
+    onsubmit: (e) => {
+      e.preventDefault();
+      conCarga(boton, async () => {
+        coinciden(nueva, repetir);
+        const r = await api('/recuperar', { metodo: 'POST', datos: { usuario: usuario.value, codigo_recuperacion: codigo.value, nueva: nueva.value } });
+        contenedor.replaceChildren(pantallaCodigoRecuperacion(r.codigo_recuperacion, { titulo: 'Contraseña cambiada. Este es tu código NUEVO' }));
+      });
+    },
+  },
+  h('h1', {}, 'Olvidé mi contraseña'),
+  h('p', { class: 'sutil' }, 'Usa el código de recuperación que guardaste al crear tu cuenta. ',
+    'Si no lo tienes, pídele a quien administra la app una contraseña temporal.'),
+  campo('Usuario', usuario),
+  campo('Código de recuperación', codigo),
+  campo('Contraseña nueva', nueva, AYUDA_CONTRASENA),
+  campo('Repite la contraseña nueva', repetir),
+  boton,
+  h('div', { class: 'enlaces-login' }, h('a', { href: '#/login' }, 'Volver a entrar'))));
+  return contenedor;
+}
+
+async function vistaCambiarContrasena() {
+  const obligado = Boolean(yo?.debe_cambiar);
+  const actual = h('input', { type: 'password', required: true, autocomplete: 'current-password' });
+  const nueva = campoContrasena();
+  const repetir = campoContrasena();
+  const boton = h('button', { type: 'submit', class: 'boton boton-primario' }, 'Cambiar contraseña');
+  return h('div', {},
+    titulo('Cambiar contraseña'),
+    obligado ? h('p', { class: 'estado alerta' }, 'Entraste con una contraseña temporal. Crea tu contraseña propia para continuar.') : null,
+    h('form', {
+      class: 'tarjeta formulario',
+      onsubmit: (e) => {
+        e.preventDefault();
+        conCarga(boton, async () => {
+          coinciden(nueva, repetir);
+          await api('/cuenta/contrasena', { metodo: 'POST', datos: { actual: actual.value, nueva: nueva.value } });
+          ponerYo({ ...yo, debe_cambiar: false });
+          aviso('Contraseña cambiada. Se cerró tu sesión en los otros dispositivos.');
+          location.hash = obligado ? '#/' : '#/cuenta';
+        });
+      },
+    },
+    campo(obligado ? 'Contraseña temporal' : 'Contraseña actual', actual),
+    campo('Contraseña nueva', nueva, AYUDA_CONTRASENA),
+    campo('Repite la contraseña nueva', repetir),
+    h('div', { class: 'acciones' }, boton)));
+}
+
+const fechaHora = (iso) => (iso ? new Date(iso).toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short' }) : '—');
+
+function estadoInvitacion(i) {
+  if (i.usado_por) return `Usada por ${i.usado_por}`;
+  if (i.anulada) return 'Anulada';
+  if (new Date(i.vence) < new Date()) return 'Vencida';
+  return `Vence ${fechaHora(i.vence)}`;
+}
+const invitacionDisponible = (i) => !i.usado_por && !i.anulada && new Date(i.vence) > new Date();
+const enlaceInvitacion = (codigo) => `${location.origin}/#/registro?codigo=${encodeURIComponent(codigo)}`;
+
+async function vistaCuenta() {
+  const invitaciones = await api('/invitaciones');
+
+  // --- Nuevo código de recuperación (pide la contraseña para confirmar) ---
+  const contrasenaRec = h('input', { type: 'password', required: true, autocomplete: 'current-password', placeholder: 'Tu contraseña' });
+  const botonRec = h('button', { type: 'submit', class: 'boton' }, 'Generar código nuevo');
+  const formRec = h('form', {
+    class: 'fila-form',
+    onsubmit: (e) => {
+      e.preventDefault();
+      conCarga(botonRec, async () => {
+        const r = await api('/cuenta/recuperacion', { metodo: 'POST', datos: { contrasena: contrasenaRec.value } });
+        vista.replaceChildren(pantallaCodigoRecuperacion(r.codigo_recuperacion, { titulo: 'Tu código de recuperación NUEVO', destino: '#/cuenta' }));
+      });
+    },
+  }, contrasenaRec, botonRec);
+
+  // --- Invitar a alguien ---
+  const invitar = h('button', {
+    type: 'button', class: 'boton boton-primario',
+    onclick: (e) => conCarga(e.currentTarget, async () => {
+      const inv = await api('/invitaciones', { metodo: 'POST' });
+      await navigator.clipboard?.writeText(enlaceInvitacion(inv.codigo)).catch(() => {});
+      aviso('Invitación creada y enlace copiado. Envíaselo a la persona.');
+      router();
+    }),
+  }, '+ Crear invitación');
+
+  return h('div', {},
+    titulo('Mi cuenta'),
+    h('section', { class: 'tarjeta' },
+      h('div', { class: 'fila-dato' }, h('span', {}, 'Usuario'), h('strong', {}, yo.usuario)),
+      yo.es_admin ? h('div', { class: 'fila-dato' }, h('span', {}, 'Rol'), h('strong', {}, '🛡️ Administración')) : null,
+      h('div', { class: 'acciones' },
+        h('a', { href: '#/cambiar-contrasena', class: 'boton' }, 'Cambiar contraseña'),
+        h('button', { type: 'button', class: 'boton', onclick: salir }, 'Cerrar sesión'))),
+
+    h('h2', {}, 'Código de recuperación'),
+    h('section', { class: 'tarjeta' },
+      h('p', { class: 'sutil' }, 'Sirve para crear una contraseña nueva si olvidas la tuya. Si lo perdiste, genera uno nuevo: el anterior deja de servir.'),
+      formRec),
+
+    h('div', { class: 'titulo-seccion' }, h('h2', {}, 'Invitar a alguien'), invitar),
+    h('p', { class: 'sutil' }, 'Crea un código para que otra persona se registre. Cada código sirve una sola vez y vence en 7 días. ',
+      'Esa persona tendrá su propia cuenta, vacía: no verá tus datos.'),
+    invitaciones.length
+      ? h('div', { class: 'lista tarjeta' }, invitaciones.map((i) => h('div', { class: `item ${invitacionDisponible(i) ? '' : 'inactivo'}` },
+        h('div', { class: 'item-principal' }, h('strong', { class: 'codigo' }, i.codigo), h('small', {}, estadoInvitacion(i))),
+        invitacionDisponible(i) ? h('div', { class: 'botones-item' },
+          h('button', { type: 'button', class: 'boton boton-pequeno',
+            onclick: () => navigator.clipboard?.writeText(enlaceInvitacion(i.codigo)).then(() => aviso('Enlace copiado.')) }, 'Copiar enlace'),
+          h('button', { type: 'button', class: 'boton boton-pequeno boton-peligro',
+            onclick: (e) => conCarga(e.currentTarget, async () => {
+              if (!confirm(`¿Anular la invitación ${i.codigo}?`)) return;
+              await api(`/invitaciones/${i.id}/anular`, { metodo: 'POST' });
+              router();
+            }) }, 'Anular')) : null)))
+      : h('p', { class: 'vacio' }, 'Todavía no has creado invitaciones.'));
+}
+
+async function vistaAdmin() {
+  if (!yo?.es_admin) throw new Error('Esta sección es solo para quien administra la app.');
+  const [usuarios, invitaciones] = await Promise.all([api('/admin/usuarios'), api('/admin/invitaciones')]);
+
+  return h('div', {},
+    titulo('🛡️ Admin'),
+    h('p', { class: 'sutil' }, 'Aquí manejas las cuentas. Por privacidad no ves la plata de nadie.'),
+
+    h('h2', {}, `Usuarios (${usuarios.length})`),
+    h('div', { class: 'lista tarjeta' }, usuarios.map((u) => h('div', { class: `item ${u.activo ? '' : 'inactivo'}` },
+      h('div', { class: 'item-principal' },
+        h('strong', {}, u.usuario, u.es_admin ? ' 🛡️' : '', u.activo ? '' : ' (desactivada)'),
+        h('small', {}, [
+          u.invitado_por ? `Invitado/a por ${u.invitado_por}` : 'Cuenta inicial',
+          `Registro: ${fechaHora(u.creado)}`,
+          `Último ingreso: ${fechaHora(u.ultimo_ingreso)}`,
+          u.debe_cambiar ? 'Tiene contraseña temporal' : null,
+        ].filter(Boolean).join(' · '))),
+      u.id === yo.id ? null : h('div', { class: 'botones-item' },
+        h('button', {
+          type: 'button', class: 'boton boton-pequeno',
+          onclick: (e) => conCarga(e.currentTarget, async () => {
+            if (!confirm(`¿Darle una contraseña temporal a ${u.usuario}? Su contraseña actual dejará de servir.`)) return;
+            const r = await api(`/admin/usuarios/${u.id}/restablecer`, { metodo: 'POST' });
+            prompt(`Contraseña temporal de ${r.usuario}. Cópiala y envíasela: al entrar tendrá que cambiarla.`, r.temporal);
+            router();
+          }),
+        }, 'Contraseña temporal'),
+        h('button', {
+          type: 'button', class: `boton boton-pequeno ${u.activo ? 'boton-peligro' : ''}`,
+          onclick: (e) => conCarga(e.currentTarget, async () => {
+            if (u.activo && !confirm(`¿Desactivar la cuenta de ${u.usuario}? No podrá entrar hasta que la actives otra vez. Sus datos no se borran.`)) return;
+            await api(`/admin/usuarios/${u.id}`, { metodo: 'PUT', datos: { activo: !u.activo } });
+            router();
+          }),
+        }, u.activo ? 'Desactivar' : 'Activar'))))),
+
+    h('h2', {}, 'Invitaciones'),
+    invitaciones.length
+      ? h('div', { class: 'lista tarjeta' }, invitaciones.map((i) => h('div', { class: `item ${invitacionDisponible(i) ? '' : 'inactivo'}` },
+        h('div', { class: 'item-principal' },
+          h('strong', { class: 'codigo' }, i.codigo),
+          h('small', {}, `Creada por ${i.creado_por} · ${estadoInvitacion(i)}`)),
+        invitacionDisponible(i) ? h('button', {
+          type: 'button', class: 'boton boton-pequeno boton-peligro',
+          onclick: (e) => conCarga(e.currentTarget, async () => {
+            if (!confirm(`¿Anular la invitación ${i.codigo}?`)) return;
+            await api(`/invitaciones/${i.id}/anular`, { metodo: 'POST' });
+            router();
+          }),
+        }, 'Anular') : null)))
+      : h('p', { class: 'vacio' }, 'Nadie ha creado invitaciones todavía.'));
 }
 
 async function vistaInicio() {
@@ -156,6 +410,25 @@ async function vistaInicio() {
     : t.diferencia >= 0
       ? h('p', { class: 'estado ok' }, `Te alcanza para pagarla. Te sobran ${pesos(t.diferencia)}.`)
       : h('p', { class: 'estado alerta' }, `Te faltan ${pesos(-t.diferencia)} para cubrir la deuda.`);
+
+  if (d.sin_bolsillos) {
+    return h('div', {},
+      titulo('Inicio'),
+      h('div', { class: 'tarjeta bienvenida' },
+        h('h2', {}, `¡Hola, ${yo?.usuario || ''}! 👋`),
+        h('p', {}, 'Tu cuenta está vacía. Primero crea tus bolsillos: los "sobres" donde repartes cada quincena.'),
+        h('p', { class: 'sutil' }, 'Sugeridos: 🏠 Apartamento, 👩 Mamá, 🚌 Transporte, 📅 Gastos fijos, 💵 Libre, 🚨 Emergencia, 🛍️ Antojos y 💳 Tarjeta. Después puedes renombrarlos, ocultarlos o agregar más.'),
+        h('div', { class: 'acciones' },
+          h('button', {
+            type: 'button', class: 'boton boton-primario',
+            onclick: (e) => conCarga(e.currentTarget, async () => {
+              await api('/bolsillos/sugeridos', { metodo: 'POST' });
+              aviso('Bolsillos creados.');
+              router();
+            }),
+          }, 'Usar bolsillos sugeridos'),
+          h('a', { href: '#/bolsillos', class: 'boton' }, 'Crearlos yo'))));
+  }
 
   return h('div', {},
     titulo('Inicio'),
@@ -543,8 +816,8 @@ async function vistaBolsillos() {
       return h('div', { class: `item ${b.activo ? '' : 'inactivo'}` },
       boton,
       h('div', { class: 'item-principal' },
-        h('strong', {}, b.nombre),
-        h('small', {}, b.activo ? `Saldo ${pesos(b.saldo)}` : `Oculto · saldo ${pesos(b.saldo)}`)),
+        h('strong', {}, b.nombre, b.es_tarjeta ? ' 💳' : ''),
+        h('small', {}, [b.es_tarjeta ? 'Bolsillo de la tarjeta' : null, b.activo ? `Saldo ${pesos(b.saldo)}` : `Oculto · saldo ${pesos(b.saldo)}`].filter(Boolean).join(' · '))),
       h('div', { class: 'botones-item' },
         h('button', {
           type: 'button', class: 'boton-icono', 'aria-label': `Subir ${b.nombre}`, disabled: i === 0,
@@ -571,7 +844,16 @@ async function vistaBolsillos() {
             await api(`/bolsillos/${b.id}`, { metodo: 'PUT', datos: { activo: !b.activo } });
             recargar();
           }),
-        }, b.activo ? 'Ocultar' : 'Mostrar')),
+        }, b.activo ? 'Ocultar' : 'Mostrar'),
+        b.es_tarjeta ? null : h('button', {
+          type: 'button', class: 'boton boton-pequeno',
+          onclick: (e) => conCarga(e.currentTarget, async () => {
+            if (!confirm(`¿Usar "${b.nombre}" como el bolsillo donde apartas la plata para pagar la tarjeta?`)) return;
+            await api(`/bolsillos/${b.id}`, { metodo: 'PUT', datos: { es_tarjeta: true } });
+            aviso(`"${b.nombre}" es ahora el bolsillo de la tarjeta.`);
+            recargar();
+          }),
+        }, 'Es la tarjeta')),
       panel);
     })),
     zonaPeligro());
@@ -648,6 +930,8 @@ async function vistaMas() {
     ['#/transferencias', 'Ver transferencias'],
     ['#/bolsillos', 'Bolsillos'],
     ['#/movimiento/nuevo?tipo=pago_tarjeta', 'Pagar la tarjeta'],
+    ['#/cuenta', 'Mi cuenta e invitaciones'],
+    ...(yo?.es_admin ? [['#/admin', '🛡️ Admin']] : []),
   ];
   return h('div', {},
     titulo('Más'),
@@ -658,6 +942,7 @@ async function vistaMas() {
 
 async function salir() {
   await api('/logout', { metodo: 'POST' }).catch(() => {});
+  ponerYo(null);
   location.hash = '#/login';
 }
 document.getElementById('salir-escritorio').addEventListener('click', salir);
@@ -667,6 +952,11 @@ document.getElementById('salir-escritorio').addEventListener('click', salir);
 // ===========================================================================
 const RUTAS = [
   [/^\/login$/, vistaLogin, null],
+  [/^\/registro$/, vistaRegistro, null],
+  [/^\/recuperar$/, vistaRecuperar, null],
+  [/^\/cambiar-contrasena$/, vistaCambiarContrasena, 'cuenta'],
+  [/^\/cuenta$/, vistaCuenta, 'cuenta'],
+  [/^\/admin$/, vistaAdmin, 'admin'],
   [/^\/$/, vistaInicio, 'inicio'],
   [/^\/movimientos$/, vistaMovimientos, 'movimientos'],
   [/^\/movimiento\/nuevo$/, (p) => vistaMovimiento(p), null],
@@ -688,7 +978,13 @@ async function router() {
   const encontrada = RUTAS.find(([re]) => re.test(ruta));
   if (!encontrada) { location.hash = '#/'; return; }
   const [re, fn, menu] = encontrada;
-  if (fn !== vistaLogin) document.body.classList.remove('sin-sesion');
+  const publica = [vistaLogin, vistaRegistro, vistaRecuperar].includes(fn);
+  document.body.classList.toggle('sin-sesion', publica);
+  // Averigua quién inició sesión (una vez); si no hay sesión, api() lleva al login
+  if (!publica && !yo) {
+    try { ponerYo(await api('/yo')); } catch { return; }
+  }
+  if (yo?.debe_cambiar && fn !== vistaCambiarContrasena) { location.hash = '#/cambiar-contrasena'; return; }
 
   // Marca la pestaña activa del menú
   document.querySelectorAll('[data-ruta]').forEach((a) => a.classList.toggle('activo', a.dataset.ruta === menu));

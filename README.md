@@ -2,6 +2,7 @@
 
 App web personal para llevar el presupuesto por **bolsillos** y **quincenas** (pagos del 1 y del 15).
 Reemplaza el Excel `Gastos 2026.xlsx`. Funciona en el celular y en el PC.
+Tiene **varias cuentas separadas**: cada persona ve solo sus datos.
 
 ## Cómo arrancarla (en tu PC)
 
@@ -19,18 +20,37 @@ npm run datos-prueba
 npm run dev
 ```
 
-Abre **http://localhost:3000** y entra con el usuario de prueba: `prueba` / `prueba-2026`.
+Abre **http://localhost:3000** y entra con el usuario de prueba: `prueba` / `prueba-gastos-2026`
+(solo existe en tu PC y es administrador, para probar la pestaña Admin).
 
 | Comando | Qué hace |
 |---|---|
 | `npm run dev` | Arranca el servidor y lo reinicia solo cuando cambias un archivo |
 | `npm start` | Arranca el servidor normal |
-| `npm run crear-usuario` | Crea tu usuario real (pide usuario y contraseña) |
-| `npm run datos-prueba` | Carga datos aproximados del Excel 2026 (solo si la base está vacía) |
-| `npm run datos-prueba -- --reemplazar` | Borra quincenas y movimientos y vuelve a cargar los de prueba |
+| `npm run admin -- crear` | Crea la cuenta de administración (pide usuario y contraseña) |
+| `npm run admin -- restablecer` | Último recurso: pone contraseña nueva a cualquier usuario |
+| `npm run datos-prueba` | Crea el usuario de prueba con datos aproximados del Excel 2026 (solo en tu PC) |
+| `npm run datos-prueba -- --reemplazar` | Borra los datos del usuario de prueba y los vuelve a cargar |
 | `npm test` | Corre las pruebas automáticas |
 
-**Para usarla de verdad:** borra la carpeta `data/`, arranca con `npm run dev` y crea tu usuario con `npm run crear-usuario`.
+Los scripts usan la base local, o **Supabase** si el archivo `.env` tiene `DATABASE_URL` (ver `.env.example`).
+
+## En la nube
+
+- **Base de datos:** Supabase (PostgreSQL, plan gratis), proyecto `app-gastos`.
+- **Servidor:** Render (plan gratis), configurado en `render.yaml`. Cada cambio subido a GitHub se publica solo.
+- La conexión (`DATABASE_URL`, con la contraseña de la base) solo está en Render y en tu `.env`. **Nunca en GitHub.**
+- En el plan gratis de Render el servidor se duerme tras 15 minutos sin uso: la primera visita tarda ~1 minuto.
+
+## Cuentas
+
+- **Registro con invitación:** en *Mi cuenta* cualquier persona crea un código (sirve una vez, vence en 7 días).
+  Quien lo recibe se registra y empieza con su cuenta vacía.
+- **Olvidé mi contraseña:** al registrarse cada persona recibe un **código de recuperación** (se muestra una sola vez).
+  Con él crea una contraseña nueva y recibe un código nuevo.
+- **Admin:** ve usuarios e invitaciones (nunca la plata de nadie), da contraseñas temporales
+  (la persona debe cambiarla al entrar) y activa o desactiva cuentas.
+- Contraseñas de mínimo 12 caracteres, cifradas con scrypt. Máximo 10 intentos fallidos cada 15 minutos.
 
 ### Usarla desde el celular en tu casa
 
@@ -58,16 +78,16 @@ bolsillo y baja la deuda. La pantalla de inicio compara deuda contra lo apartado
 src/
   servidor.js     arranca el servidor
   app.js          rutas de la API (/api/...)
-  db.js           base de datos SQLite y tablas
+  db.js           conexión a PostgreSQL (Supabase o PGlite local) y migraciones
   calculos.js     cálculo de saldos, tarjeta y resumen del mes
-  auth.js         inicio de sesión (contraseñas cifradas con scrypt, cookie httpOnly)
+  auth.js         cuentas: login, registro, recuperación, admin (scrypt, cookie httpOnly)
   validar.js      revisión de los datos que llegan
 public/
   index.html      la página
   estilos.css     diseño (primero celular, luego PC)
   js/api.js       llamadas al servidor y formato de pesos y fechas
   js/app.js       las pantallas
-scripts/          crear usuario y cargar datos de prueba
+scripts/          administración y datos de prueba
 test/             pruebas automáticas
 data/             la base de datos (no se sube a git)
 datos-prueba/     datos sacados del Excel (no se suben a git)
@@ -77,32 +97,36 @@ datos-prueba/     datos sacados del Excel (no se suben a git)
 
 | Tabla | Guarda |
 |---|---|
-| `bolsillos` | nombre, orden, si está activo y si es el de la tarjeta |
+| `bolsillos` | de qué usuario es, nombre, emoji, orden, si está activo y si es el de la tarjeta |
 | `quincenas` | fecha (día 1 o 15) y sueldo |
 | `repartos` | cuánto de cada quincena va a cada bolsillo (debe cuadrar con el sueldo) |
 | `movimientos` | gastos, ingresos extra y pagos de tarjeta |
 | `transferencias` | plata movida entre bolsillos |
-| `usuarios`, `sesiones` | inicio de sesión |
+| `usuarios`, `sesiones`, `invitaciones` | cuentas |
+| `migraciones` | qué cambios de estructura ya se aplicaron |
+
+Todas las tablas de datos tienen `usuario_id` y cada consulta filtra por quien inició sesión.
 
 ## Decisiones (diciembre 2026)
 
 | Tema | Decisión |
 |---|---|
-| Usuarios | Principalmente yo (con inicio de sesión) |
+| Usuarios | Varias cuentas separadas, registro con invitación, sin correo |
 | Dispositivos | Celular y PC → web responsive |
 | Lenguaje | JavaScript (Node.js + Express, HTML/CSS/JS sin frameworks) |
-| Base de datos | SQLite (incluido en Node) |
+| Base de datos | PostgreSQL: Supabase en la nube, PGlite en el PC |
 | Bolsillos | 8 iniciales; se pueden agregar, renombrar, ordenar y ocultar |
 | Reparto del sueldo | Cada quincena se escribe a mano; debe cuadrar en 0 |
 | Saldo sobrante | Pasa a la siguiente quincena del mismo bolsillo |
 | Medio de pago | Tarjeta, Efectivo, Nequi, Nu, Débito |
 | Transferencias | Entre bolsillos, sin contar como gasto |
 | Datos del Excel 2026 | Solo como datos de prueba (aproximados) |
-| Entorno | Primero localhost; después la nube |
+| Entorno | Render (gratis) + Supabase (gratis) |
 
 ## Pendiente (después del MVP)
 
 - Préstamos a la familia y abonos
 - Cuentas con Andy
 - Gráficos
-- Publicar en un hosting gratuito (revisar condiciones vigentes antes de elegir)
+- Hogares (ver sin editar los datos de otra persona)
+- Personalización (colores e imágenes de fondo)
