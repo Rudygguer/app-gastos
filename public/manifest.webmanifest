@@ -1,0 +1,12 @@
+{
+  "name": "Mis Gastos",
+  "short_name": "Gastos",
+  "description": "Bolsillos y quincenas",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4f6f9",
+  "theme_color": "#1f4e79",
+  "icons": [
+    { "src": "icono.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
