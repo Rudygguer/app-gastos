@@ -514,7 +514,8 @@ async function vistaBolsillos() {
             await api(`/bolsillos/${b.id}`, { metodo: 'PUT', datos: { activo: !b.activo } });
             recargar();
           }),
-        }, b.activo ? 'Ocultar' : 'Mostrar'))))));
+        }, b.activo ? 'Ocultar' : 'Mostrar'))))),
+    zonaPeligro());
 }
 
 async function vistaResumen(params) {
@@ -562,6 +563,25 @@ async function vistaResumen(params) {
       h('div', { class: 'fila-dato' }, h('span', {}, 'Apartado en bolsillo Tarjeta'), h('strong', {}, pesos(r.tarjeta.apartado)))));
 }
 
+/** Bloque "Zona de peligro" con el botón para borrar todos los datos. */
+function zonaPeligro() {
+  return h('section', { class: 'tarjeta zona-peligro' },
+    h('h2', {}, 'Empezar de cero'),
+    h('p', {}, 'Borra todas las quincenas, movimientos y transferencias. Todos los bolsillos quedan en $ 0. ',
+      'Se conservan los bolsillos y tu usuario. No se puede deshacer.'),
+    h('button', {
+      type: 'button', class: 'boton boton-peligro',
+      onclick: (e) => conCarga(e.currentTarget, async () => {
+        const escrito = prompt('Esto borra TODOS los datos y no se puede deshacer.\n\nEscribe BORRAR para confirmar:');
+        if (escrito === null) return;
+        if (escrito.trim() !== 'BORRAR') { aviso('No se borró nada: tenías que escribir BORRAR.', 'error'); return; }
+        const { borrados } = await api('/reiniciar', { metodo: 'POST', datos: { confirmacion: 'BORRAR' } });
+        aviso(`Listo: se borraron ${borrados.quincenas} quincenas, ${borrados.movimientos} movimientos y ${borrados.transferencias} transferencias.`);
+        location.hash = '#/';
+      }),
+    }, 'Borrar todos los datos'));
+}
+
 async function vistaMas() {
   const enlaces = [
     ['#/resumen', 'Resumen del mes'],
@@ -573,7 +593,8 @@ async function vistaMas() {
   return h('div', {},
     titulo('Más'),
     h('div', { class: 'lista tarjeta' }, enlaces.map(([href, texto]) => h('a', { href, class: 'item' }, h('strong', {}, texto), h('span', { class: 'sutil' }, '›')))),
-    h('button', { type: 'button', class: 'boton boton-ancho', onclick: salir }, 'Cerrar sesión'));
+    h('button', { type: 'button', class: 'boton boton-ancho', onclick: salir }, 'Cerrar sesión'),
+    zonaPeligro());
 }
 
 async function salir() {

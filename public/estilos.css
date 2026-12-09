@@ -244,6 +244,11 @@ fieldset.segmentado input:focus-visible + span { outline: 2px solid var(--azul);
 
 .solo-escritorio { display: none; }
 
+/* Zona de peligro (borrar todo) */
+.zona-peligro { margin-top: 32px; border-color: var(--rojo); }
+.zona-peligro h2 { margin-top: 0; color: var(--rojo); }
+.zona-peligro p { color: var(--sutil); margin: 0 0 12px; }
+
 /* ---------- PC ---------- */
 @media (min-width: 768px) {
   body { padding-bottom: 24px; }

@@ -317,6 +317,23 @@ export function crearApp(db) {
     res.json(resumen);
   });
 
+  // ---------- Borrar todos los datos (para empezar de cero) ----------
+  // Borra quincenas, repartos, movimientos y transferencias: todos los bolsillos quedan en $0.
+  // Se conservan los bolsillos (nombres y orden) y los usuarios.
+  // Exige escribir "BORRAR" para que no se haga por accidente.
+  app.post('/api/reiniciar', (req, res) => {
+    if (req.body?.confirmacion !== 'BORRAR') {
+      throw new v.ErrorValidacion('Para borrar todo escribe BORRAR en mayúsculas.');
+    }
+    const borrados = transaccion(db, () => {
+      const contar = (tabla) => db.prepare(`SELECT COUNT(*) AS n FROM ${tabla}`).get().n;
+      const resumen = { quincenas: contar('quincenas'), movimientos: contar('movimientos'), transferencias: contar('transferencias') };
+      db.exec('DELETE FROM transferencias; DELETE FROM movimientos; DELETE FROM repartos; DELETE FROM quincenas;');
+      return resumen;
+    });
+    res.json({ ok: true, borrados });
+  });
+
   // Ruta de la API que no existe
   app.use('/api', (req, res) => res.status(404).json({ error: 'Ruta no encontrada.' }));
 

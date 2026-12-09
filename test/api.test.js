@@ -190,6 +190,26 @@ test('se pueden agregar, renombrar y ocultar bolsillos', async () => {
   assert.equal(ren.json.activo, 0);
 });
 
+test('borrar todo exige escribir BORRAR', async () => {
+  const r = await pedir('/api/reiniciar', { metodo: 'POST', datos: { confirmacion: 'borrar' } });
+  assert.equal(r.status, 400);
+  assert.ok((await pedir('/api/quincenas')).json.length > 0);
+});
+
+test('borrar todo deja los bolsillos en cero pero los conserva', async () => {
+  const antes = (await pedir('/api/bolsillos')).json.length;
+  const r = await pedir('/api/reiniciar', { metodo: 'POST', datos: { confirmacion: 'BORRAR' } });
+  assert.equal(r.status, 200);
+  assert.ok(r.json.borrados.quincenas > 0);
+  const bolsillos = (await pedir('/api/bolsillos')).json;
+  assert.equal(bolsillos.length, antes);
+  assert.ok(bolsillos.every((b) => b.saldo === 0));
+  const inicio = (await pedir('/api/inicio')).json;
+  assert.equal(inicio.total, 0);
+  assert.equal(inicio.tarjeta.deuda, 0);
+  assert.equal((await pedir('/api/movimientos')).json.length, 0);
+});
+
 test('cerrar sesión invalida la cookie', async () => {
   const viejo = cookie;
   await pedir('/api/logout', { metodo: 'POST' });
