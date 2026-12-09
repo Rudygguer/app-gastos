@@ -14,7 +14,7 @@
  */
 export function saldosBolsillos(db, hasta = '9999-12-31') {
   return db.prepare(`
-    SELECT b.id, b.nombre, b.orden, b.activo, b.es_tarjeta,
+    SELECT b.id, b.nombre, b.emoji, b.orden, b.activo, b.es_tarjeta,
       COALESCE((SELECT SUM(r.monto) FROM repartos r JOIN quincenas q ON q.id = r.quincena_id
                 WHERE r.bolsillo_id = b.id AND q.fecha <= :hasta), 0)
     + COALESCE((SELECT SUM(m.valor) FROM movimientos m
@@ -65,7 +65,7 @@ export function resumenMes(db, mes) {
   const p = { desde, hasta };
 
   const porBolsillo = db.prepare(`
-    SELECT b.id, b.nombre, b.activo,
+    SELECT b.id, b.nombre, b.emoji, b.activo,
       COALESCE((SELECT SUM(r.monto) FROM repartos r JOIN quincenas q ON q.id = r.quincena_id
                 WHERE r.bolsillo_id = b.id AND q.fecha BETWEEN :desde AND :hasta), 0) AS repartido,
       COALESCE((SELECT SUM(valor) FROM movimientos

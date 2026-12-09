@@ -45,6 +45,19 @@ export function texto(valor, campo, { max = 200, requerido = false } = {}) {
   return t;
 }
 
+/**
+ * Un emoji (o nada). Acepta emojis compuestos como 👩‍👧 o 🛍️, pero no letras ni números,
+ * para que no se pueda escribir texto en ese campo.
+ */
+export function emoji(valor) {
+  if (valor === undefined || valor === null || String(valor).trim() === '') return null;
+  const e = String(valor).trim();
+  if (e.length > 16 || !/\p{Extended_Pictographic}/u.test(e) || /[\p{L}\p{N}\s]/u.test(e)) {
+    throw new ErrorValidacion('Elige un solo emoji.');
+  }
+  return e;
+}
+
 export function unoDe(valor, opciones, campo) {
   if (!opciones.includes(valor)) {
     throw new ErrorValidacion(`${campo} debe ser uno de: ${opciones.join(', ')}.`);

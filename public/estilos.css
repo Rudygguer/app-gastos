@@ -244,6 +244,23 @@ fieldset.segmentado input:focus-visible + span { outline: 2px solid var(--azul);
 
 .solo-escritorio { display: none; }
 
+/* Emojis de los bolsillos */
+.emoji-bolsillo { font-size: 1.6rem; line-height: 1; }
+.boton-emoji {
+  flex: none; width: 48px; height: 48px; border-radius: 12px; border: 1px solid var(--borde);
+  background: var(--fondo); font-size: 1.5rem; line-height: 1; cursor: pointer;
+}
+.boton-emoji:hover { border-color: var(--azul); }
+.panel-emoji { flex-basis: 100%; margin-top: 10px; }
+.panel-emoji[hidden] { display: none; }
+.grilla-emoji { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 6px; margin-bottom: 10px; }
+.emoji-opcion {
+  height: 44px; border: 1px solid var(--borde); border-radius: 10px; background: var(--blanco);
+  font-size: 1.4rem; cursor: pointer;
+}
+.emoji-opcion:hover { background: var(--azul-claro); border-color: var(--azul); }
+.emoji-otro { min-height: 36px; padding: 6px 10px; }
+
 /* Zona de peligro (borrar todo) */
 .zona-peligro { margin-top: 32px; border-color: var(--rojo); }
 .zona-peligro h2 { margin-top: 0; color: var(--rojo); }

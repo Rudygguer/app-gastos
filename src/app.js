@@ -45,7 +45,7 @@ export function crearApp(db) {
     const bolsillos = saldosBolsillos(db).filter((b) => b.activo || b.saldo !== 0);
     const ultimaQuincena = db.prepare('SELECT * FROM quincenas ORDER BY fecha DESC LIMIT 1').get() || null;
     const ultimos = db.prepare(`
-      SELECT m.*, b.nombre AS bolsillo FROM movimientos m JOIN bolsillos b ON b.id = m.bolsillo_id
+      SELECT m.*, b.nombre AS bolsillo, b.emoji AS bolsillo_emoji FROM movimientos m JOIN bolsillos b ON b.id = m.bolsillo_id
       ORDER BY m.fecha DESC, m.id DESC LIMIT 5`).all();
     res.json({
       bolsillos,
@@ -67,8 +67,9 @@ export function crearApp(db) {
 
   app.post('/api/bolsillos', (req, res) => {
     const nombre = v.texto(req.body.nombre, 'el nombre', { max: 40, requerido: true });
+    const emoji = v.emoji(req.body.emoji);
     const { orden } = db.prepare('SELECT COALESCE(MAX(orden), 0) + 1 AS orden FROM bolsillos').get();
-    const r = db.prepare('INSERT INTO bolsillos (nombre, orden) VALUES (?, ?)').run(nombre, orden);
+    const r = db.prepare('INSERT INTO bolsillos (nombre, emoji, orden) VALUES (?, ?, ?)').run(nombre, emoji, orden);
     res.status(201).json(db.prepare('SELECT * FROM bolsillos WHERE id = ?').get(r.lastInsertRowid));
   });
 
@@ -76,7 +77,8 @@ export function crearApp(db) {
     const b = bolsilloExiste(req.params.id);
     const nombre = req.body.nombre !== undefined ? v.texto(req.body.nombre, 'el nombre', { max: 40, requerido: true }) : b.nombre;
     const activo = req.body.activo !== undefined ? (req.body.activo ? 1 : 0) : b.activo;
-    db.prepare('UPDATE bolsillos SET nombre = ?, activo = ? WHERE id = ?').run(nombre, activo, b.id);
+    const emoji = req.body.emoji !== undefined ? v.emoji(req.body.emoji) : b.emoji;
+    db.prepare('UPDATE bolsillos SET nombre = ?, emoji = ?, activo = ? WHERE id = ?').run(nombre, emoji, activo, b.id);
     res.json(db.prepare('SELECT * FROM bolsillos WHERE id = ?').get(b.id));
   });
 
@@ -134,7 +136,7 @@ export function crearApp(db) {
     const q = db.prepare('SELECT * FROM quincenas WHERE id = ?').get(qid);
     if (!q) return null;
     q.repartos = db.prepare(`
-      SELECT r.bolsillo_id, r.monto, b.nombre FROM repartos r JOIN bolsillos b ON b.id = r.bolsillo_id
+      SELECT r.bolsillo_id, r.monto, b.nombre, b.emoji FROM repartos r JOIN bolsillos b ON b.id = r.bolsillo_id
       WHERE r.quincena_id = ? ORDER BY b.orden`).all(qid);
     return q;
   }
@@ -215,7 +217,7 @@ export function crearApp(db) {
   }
 
   const movimientoCompleto = (mid) => db.prepare(`
-    SELECT m.*, b.nombre AS bolsillo FROM movimientos m JOIN bolsillos b ON b.id = m.bolsillo_id
+    SELECT m.*, b.nombre AS bolsillo, b.emoji AS bolsillo_emoji FROM movimientos m JOIN bolsillos b ON b.id = m.bolsillo_id
     WHERE m.id = ?`).get(mid);
 
   app.get('/api/movimientos', (req, res) => {
@@ -231,7 +233,7 @@ export function crearApp(db) {
     if (req.query.tipo) { filtros.push('m.tipo = ?'); params.push(v.unoDe(req.query.tipo, TIPOS, 'El tipo')); }
     const where = filtros.length ? 'WHERE ' + filtros.join(' AND ') : '';
     res.json(db.prepare(`
-      SELECT m.*, b.nombre AS bolsillo FROM movimientos m JOIN bolsillos b ON b.id = m.bolsillo_id
+      SELECT m.*, b.nombre AS bolsillo, b.emoji AS bolsillo_emoji FROM movimientos m JOIN bolsillos b ON b.id = m.bolsillo_id
       ${where} ORDER BY m.fecha DESC, m.id DESC LIMIT 1000`).all(...params));
   });
 
@@ -267,7 +269,7 @@ export function crearApp(db) {
 
   // ---------- Transferencias entre bolsillos ----------
   const transferenciaCompleta = (tid) => db.prepare(`
-    SELECT t.*, o.nombre AS origen, d.nombre AS destino FROM transferencias t
+    SELECT t.*, o.nombre AS origen, o.emoji AS origen_emoji, d.nombre AS destino, d.emoji AS destino_emoji FROM transferencias t
     JOIN bolsillos o ON o.id = t.origen_id JOIN bolsillos d ON d.id = t.destino_id
     WHERE t.id = ?`).get(tid);
 
@@ -280,7 +282,7 @@ export function crearApp(db) {
       params.push(desde, hasta);
     }
     res.json(db.prepare(`
-      SELECT t.*, o.nombre AS origen, d.nombre AS destino FROM transferencias t
+      SELECT t.*, o.nombre AS origen, o.emoji AS origen_emoji, d.nombre AS destino, d.emoji AS destino_emoji FROM transferencias t
       JOIN bolsillos o ON o.id = t.origen_id JOIN bolsillos d ON d.id = t.destino_id
       ${where} ORDER BY t.fecha DESC, t.id DESC`).all(...params));
   });

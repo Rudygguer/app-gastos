@@ -39,6 +39,34 @@ function aviso(mensaje, tipo = 'ok') {
 
 const claseMonto = (n) => (n < 0 ? 'monto negativo' : 'monto');
 
+/** "🏠 Apartamento" si el bolsillo tiene emoji, o solo "Apartamento". */
+const conEmoji = (nombre, emoji) => (emoji ? `${emoji} ${nombre}` : nombre);
+
+// Emojis sugeridos para los bolsillos (en Windows también puedes abrir el
+// selector del sistema con la tecla Windows + punto).
+const EMOJIS = [
+  '🏠', '🏡', '🛒', '🍔', '🍽️', '☕', '🥦', '🚌', '🚗', '⛽', '🛵', '🚲',
+  '✈️', '🏖️', '💡', '💧', '🔥', '📶', '📱', '💻', '🎮', '🎬', '🎵', '📚',
+  '🎓', '💊', '🏥', '🏋️', '⚽', '🐱', '🐶', '👶', '👩', '👨', '❤️', '🎁',
+  '🛍️', '👕', '💇', '💳', '💵', '💰', '🏦', '🐷', '📅', '🚨', '🔧', '🎉',
+];
+
+/**
+ * Cuadrícula para elegir un emoji. alElegir(emoji) recibe el emoji elegido,
+ * o null si el usuario toca "Sin emoji".
+ */
+function selectorEmoji(alElegir) {
+  const otro = h('input', { class: 'emoji-otro', maxlength: 16, placeholder: 'Otro: Win + .', 'aria-label': 'Escribe otro emoji' });
+  return h('div', { class: 'selector-emoji' },
+    h('div', { class: 'grilla-emoji' }, EMOJIS.map((e) => h('button', {
+      type: 'button', class: 'emoji-opcion', 'aria-label': `Elegir ${e}`, onclick: () => alElegir(e),
+    }, e))),
+    h('div', { class: 'fila-form' },
+      otro,
+      h('button', { type: 'button', class: 'boton boton-pequeno', onclick: () => otro.value.trim() && alElegir(otro.value.trim()) }, 'Usar'),
+      h('button', { type: 'button', class: 'boton boton-pequeno', onclick: () => alElegir(null) }, 'Sin emoji')));
+}
+
 function titulo(texto, ...extra) {
   return h('div', { class: 'titulo-vista' }, h('h1', {}, texto), ...extra);
 }
@@ -86,7 +114,7 @@ function itemMovimiento(m) {
   return h('a', { href: `#/movimiento/${m.id}`, class: 'item' },
     h('div', { class: 'item-principal' },
       h('strong', {}, m.descripcion || NOMBRE_TIPO[m.tipo]),
-      h('small', {}, `${m.bolsillo} · ${m.medio} · ${fechaCorta(m.fecha)}`)),
+      h('small', {}, `${conEmoji(m.bolsillo, m.bolsillo_emoji)} · ${m.medio} · ${fechaCorta(m.fecha)}`)),
     h('span', { class: m.tipo === 'ingreso' ? 'monto positivo' : 'monto' }, `${signo} ${pesos(m.valor)}`),
     m.tipo === 'pago_tarjeta' ? h('span', { class: 'etiqueta-tipo' }, 'Pago tarjeta') : null);
 }
@@ -155,7 +183,8 @@ async function vistaInicio() {
     h('h2', {}, 'Bolsillos'),
     h('div', { class: 'grilla-bolsillos' },
       d.bolsillos.map((b) => h('a', { href: `#/movimientos?bolsillo=${b.id}&mes=${mesActual()}`, class: `bolsillo ${b.activo ? '' : 'inactivo'}` },
-        h('span', { class: 'nombre' }, b.nombre, b.es_tarjeta ? ' 💳' : ''),
+        b.emoji ? h('span', { class: 'emoji-bolsillo', 'aria-hidden': 'true' }, b.emoji) : null,
+        h('span', { class: 'nombre' }, b.nombre),
         h('span', { class: claseMonto(b.saldo) }, pesos(b.saldo))))),
 
     h('div', { class: 'titulo-seccion' }, h('h2', {}, 'Últimos movimientos'), h('a', { href: '#/movimientos' }, 'Ver todos')),
@@ -187,7 +216,7 @@ async function vistaMovimiento(params, idEditar) {
     const bolsilloSel = cambioTipo && tipo === 'pago_tarjeta' && tarjeta ? tarjeta.id
       : bolsillo.value || mov?.bolsillo_id || params.get('bolsillo') || '';
     bolsillo.replaceChildren(...opcionesSelect(
-      visibles.map((b) => ({ valor: b.id, texto: `${b.nombre} (${pesos(b.saldo)})` })), bolsilloSel, { vacio: 'Elige un bolsillo' }));
+      visibles.map((b) => ({ valor: b.id, texto: `${conEmoji(b.nombre, b.emoji)} (${pesos(b.saldo)})` })), bolsilloSel, { vacio: 'Elige un bolsillo' }));
     const mediosValidos = tipo === 'pago_tarjeta' ? medios.filter((m) => m !== 'Tarjeta') : medios;
     const medioSel = mediosValidos.includes(medio.value) ? medio.value
       : (mov?.medio && mediosValidos.includes(mov.medio) ? mov.medio : mediosValidos[0]);
@@ -286,7 +315,7 @@ async function vistaMovimientos(params) {
     titulo('Movimientos', h('a', { href: '#/movimiento/nuevo', class: 'boton boton-primario solo-escritorio' }, '+ Nuevo')),
     selectorMes(mes, (nuevo) => ir({ mes: nuevo })),
     h('div', { class: 'filtros' },
-      filtro('bolsillo', bolsillos.map((b) => ({ valor: b.id, texto: b.nombre })), 'Todos los bolsillos'),
+      filtro('bolsillo', bolsillos.map((b) => ({ valor: b.id, texto: conEmoji(b.nombre, b.emoji) })), 'Todos los bolsillos'),
       filtro('medio', medios.map((m) => ({ valor: m, texto: m })), 'Todos los medios'),
       filtro('tipo', tipos.map((t) => ({ valor: t, texto: NOMBRE_TIPO[t] })), 'Todos los tipos')),
     h('div', { class: 'totales' },
@@ -383,7 +412,7 @@ async function vistaQuincena(params, idEditar) {
   campo('Sueldo recibido', sueldo),
   h('div', { class: 'titulo-seccion' }, h('h2', {}, 'Reparto en bolsillos'), copiar),
   h('div', { class: 'reparto' }, filas.map((f) => h('label', { class: 'fila-reparto' },
-    h('span', {}, f.b.nombre, h('small', { class: 'sutil' }, ` saldo ${pesos(f.b.saldo)}`)), f.input))),
+    h('span', {}, conEmoji(f.b.nombre, f.b.emoji), h('small', { class: 'sutil' }, ` saldo ${pesos(f.b.saldo)}`)), f.input))),
   campo('Nota', nota),
   barra,
   h('div', { class: 'acciones' }, guardar,
@@ -410,7 +439,7 @@ async function vistaTransferencias(params) {
     lista.length
       ? h('div', { class: 'lista tarjeta' }, lista.map((t) => h('div', { class: 'item' },
         h('div', { class: 'item-principal' },
-          h('strong', {}, `${t.origen} → ${t.destino}`),
+          h('strong', {}, `${conEmoji(t.origen, t.origen_emoji)} → ${conEmoji(t.destino, t.destino_emoji)}`),
           h('small', {}, [fechaCorta(t.fecha), t.descripcion].filter(Boolean).join(' · '))),
         h('span', { class: 'monto' }, pesos(t.monto)),
         h('button', {
@@ -427,7 +456,7 @@ async function vistaTransferencias(params) {
 
 async function vistaNuevaTransferencia() {
   const bolsillos = (await api('/bolsillos')).filter((b) => b.activo);
-  const lista = bolsillos.map((b) => ({ valor: b.id, texto: `${b.nombre} (${pesos(b.saldo)})` }));
+  const lista = bolsillos.map((b) => ({ valor: b.id, texto: `${conEmoji(b.nombre, b.emoji)} (${pesos(b.saldo)})` }));
   const origen = h('select', { required: true }, opcionesSelect(lista, '', { vacio: 'Desde…' }));
   const destino = h('select', { required: true }, opcionesSelect(lista, '', { vacio: 'Hacia…' }));
   const monto = campoPesos({ required: true, class: 'input-grande', placeholder: '0' });
@@ -467,26 +496,54 @@ async function vistaBolsillos() {
   const bolsillos = await api('/bolsillos');
   const recargar = () => router();
 
+  // --- Formulario para agregar un bolsillo (con su emoji) ---
+  let emojiNuevo = null;
   const nuevo = h('input', { required: true, maxlength: 40, placeholder: 'Nombre del bolsillo' });
   const agregar = h('button', { type: 'submit', class: 'boton boton-primario' }, 'Agregar');
+  const botonEmojiNuevo = h('button', { type: 'button', class: 'boton-emoji', 'aria-label': 'Elegir emoji del bolsillo nuevo' }, '😀');
+  const panelNuevo = h('div', { class: 'panel-emoji', hidden: true });
+  panelNuevo.append(selectorEmoji((e) => {
+    emojiNuevo = e;
+    botonEmojiNuevo.textContent = e || '😀';
+    panelNuevo.hidden = true;
+  }));
+  botonEmojiNuevo.addEventListener('click', () => { panelNuevo.hidden = !panelNuevo.hidden; });
+
+  /** Botón con el emoji del bolsillo; al tocarlo abre el selector debajo. */
+  function editorEmoji(b) {
+    const panel = h('div', { class: 'panel-emoji', hidden: true });
+    panel.append(selectorEmoji((e) => conCarga(boton, async () => {
+      await api(`/bolsillos/${b.id}`, { metodo: 'PUT', datos: { emoji: e } });
+      aviso(e ? `Emoji de "${b.nombre}" cambiado a ${e}` : `"${b.nombre}" quedó sin emoji.`);
+      recargar();
+    })));
+    const boton = h('button', {
+      type: 'button', class: 'boton-emoji', 'aria-label': `Cambiar emoji de ${b.nombre}`,
+      onclick: () => { panel.hidden = !panel.hidden; },
+    }, b.emoji || '＋');
+    return { boton, panel };
+  }
 
   return h('div', {},
     titulo('Bolsillos'),
     h('form', {
-      class: 'tarjeta fila-form',
+      class: 'tarjeta',
       onsubmit: (e) => {
         e.preventDefault();
         conCarga(agregar, async () => {
-          await api('/bolsillos', { metodo: 'POST', datos: { nombre: nuevo.value } });
+          await api('/bolsillos', { metodo: 'POST', datos: { nombre: nuevo.value, emoji: emojiNuevo } });
           aviso('Bolsillo agregado.');
           recargar();
         });
       },
-    }, nuevo, agregar),
-    h('p', { class: 'sutil' }, 'Ocultar un bolsillo no borra su historial: deja de aparecer en los formularios.'),
-    h('div', { class: 'lista tarjeta' }, bolsillos.map((b, i) => h('div', { class: `item ${b.activo ? '' : 'inactivo'}` },
+    }, h('div', { class: 'fila-form' }, botonEmojiNuevo, nuevo, agregar), panelNuevo),
+    h('p', { class: 'sutil' }, 'Toca el emoji para cambiarlo. Ocultar un bolsillo no borra su historial: deja de aparecer en los formularios.'),
+    h('div', { class: 'lista tarjeta' }, bolsillos.map((b, i) => {
+      const { boton, panel } = editorEmoji(b);
+      return h('div', { class: `item ${b.activo ? '' : 'inactivo'}` },
+      boton,
       h('div', { class: 'item-principal' },
-        h('strong', {}, b.nombre, b.es_tarjeta ? ' 💳' : ''),
+        h('strong', {}, b.nombre),
         h('small', {}, b.activo ? `Saldo ${pesos(b.saldo)}` : `Oculto · saldo ${pesos(b.saldo)}`)),
       h('div', { class: 'botones-item' },
         h('button', {
@@ -514,7 +571,9 @@ async function vistaBolsillos() {
             await api(`/bolsillos/${b.id}`, { metodo: 'PUT', datos: { activo: !b.activo } });
             recargar();
           }),
-        }, b.activo ? 'Ocultar' : 'Mostrar'))))),
+        }, b.activo ? 'Ocultar' : 'Mostrar')),
+      panel);
+    })),
     zonaPeligro());
 }
 
@@ -545,7 +604,7 @@ async function vistaResumen(params) {
           h('th', {}, 'Bolsillo'), h('th', {}, 'Repartido'), h('th', {}, 'Gastado'),
           h('th', {}, 'Transf. +/−'), h('th', {}, 'Saldo al cierre'))),
         h('tbody', {}, r.bolsillos.map((b) => h('tr', {},
-          h('td', {}, b.nombre),
+          h('td', {}, conEmoji(b.nombre, b.emoji)),
           h('td', {}, pesos(b.repartido + b.ingresos)),
           h('td', {}, pesos(b.gastos + b.pagos_tarjeta)),
           h('td', { class: b.transf_entra - b.transf_sale < 0 ? 'negativo' : '' }, pesos(b.transf_entra - b.transf_sale)),

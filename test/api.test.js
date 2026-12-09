@@ -190,6 +190,42 @@ test('se pueden agregar, renombrar y ocultar bolsillos', async () => {
   assert.equal(ren.json.activo, 0);
 });
 
+test('los bolsillos iniciales traen emoji y se puede cambiar o quitar', async () => {
+  const bolsillos = (await pedir('/api/bolsillos')).json;
+  assert.equal(bolsillos.find((b) => b.nombre === 'Tarjeta').emoji, '💳');
+  const id = bolsillos.find((b) => b.nombre === 'Apartamento').id;
+  assert.equal((await pedir(`/api/bolsillos/${id}`, { metodo: 'PUT', datos: { emoji: '🏡' } })).json.emoji, '🏡');
+  assert.equal((await pedir(`/api/bolsillos/${id}`, { metodo: 'PUT', datos: { emoji: '👩‍👧' } })).json.emoji, '👩‍👧');
+  assert.equal((await pedir(`/api/bolsillos/${id}`, { metodo: 'PUT', datos: { emoji: null } })).json.emoji, null);
+  assert.equal((await pedir(`/api/bolsillos/${id}`, { metodo: 'PUT', datos: { emoji: 'hola' } })).status, 400);
+  const nuevo = await pedir('/api/bolsillos', { metodo: 'POST', datos: { nombre: 'Mascotas', emoji: '🐱' } });
+  assert.equal(nuevo.json.emoji, '🐱');
+});
+
+test('los movimientos traen el emoji de su bolsillo', async () => {
+  const movs = (await pedir('/api/movimientos')).json;
+  assert.ok(movs.length > 0);
+  assert.ok('bolsillo_emoji' in movs[0]);
+});
+
+test('una base de datos vieja sin emojis recibe los emojis por defecto', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { mkdtempSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const archivo = join(mkdtempSync(join(tmpdir(), 'gastos-')), 'vieja.db');
+  const vieja = new DatabaseSync(archivo);
+  vieja.exec(`CREATE TABLE bolsillos (id INTEGER PRIMARY KEY, nombre TEXT NOT NULL UNIQUE,
+    orden INTEGER NOT NULL DEFAULT 0, activo INTEGER NOT NULL DEFAULT 1, es_tarjeta INTEGER NOT NULL DEFAULT 0);
+    INSERT INTO bolsillos (nombre, orden) VALUES ('Apartamento', 1), ('Mi bolsillo raro', 2);`);
+  vieja.close();
+  const migrada = abrirDB(archivo);
+  const filas = migrada.prepare('SELECT nombre, emoji FROM bolsillos ORDER BY orden').all();
+  assert.equal(filas[0].emoji, '🏠');
+  assert.equal(filas[1].emoji, null);
+  migrada.close();
+});
+
 test('borrar todo exige escribir BORRAR', async () => {
   const r = await pedir('/api/reiniciar', { metodo: 'POST', datos: { confirmacion: 'borrar' } });
   assert.equal(r.status, 400);

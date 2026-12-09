@@ -9,14 +9,14 @@ import { dirname } from 'node:path';
 // Los 8 bolsillos con los que arranca la app (los mismos del Excel).
 // "es_tarjeta = 1" marca el bolsillo donde se aparta la plata para pagar la tarjeta.
 export const BOLSILLOS_INICIALES = [
-  { nombre: 'Apartamento', es_tarjeta: 0 },
-  { nombre: 'Mamá', es_tarjeta: 0 },
-  { nombre: 'Transporte', es_tarjeta: 0 },
-  { nombre: 'Gastos fijos', es_tarjeta: 0 },
-  { nombre: 'Nequi/Efectivo', es_tarjeta: 0 },
-  { nombre: 'Emergencia', es_tarjeta: 0 },
-  { nombre: 'Únicos', es_tarjeta: 0 },
-  { nombre: 'Tarjeta', es_tarjeta: 1 },
+  { nombre: 'Apartamento', emoji: '🏠', es_tarjeta: 0 },
+  { nombre: 'Mamá', emoji: '👩', es_tarjeta: 0 },
+  { nombre: 'Transporte', emoji: '🚌', es_tarjeta: 0 },
+  { nombre: 'Gastos fijos', emoji: '📅', es_tarjeta: 0 },
+  { nombre: 'Nequi/Efectivo', emoji: '💵', es_tarjeta: 0 },
+  { nombre: 'Emergencia', emoji: '🚨', es_tarjeta: 0 },
+  { nombre: 'Únicos', emoji: '🛍️', es_tarjeta: 0 },
+  { nombre: 'Tarjeta', emoji: '💳', es_tarjeta: 1 },
 ];
 
 export const MEDIOS = ['Tarjeta', 'Efectivo', 'Nequi', 'Nu', 'Débito'];
@@ -47,6 +47,7 @@ const ESQUEMA = `
   CREATE TABLE IF NOT EXISTS bolsillos (
     id          INTEGER PRIMARY KEY,
     nombre      TEXT NOT NULL UNIQUE,
+    emoji       TEXT,                        -- ej. '🏠' (puede quedar vacío)
     orden       INTEGER NOT NULL DEFAULT 0,
     activo      INTEGER NOT NULL DEFAULT 1,  -- 0 = oculto (se conserva su historial)
     es_tarjeta  INTEGER NOT NULL DEFAULT 0
@@ -99,14 +100,30 @@ export function abrirDB(archivo = process.env.DB_FILE || 'data/gastos.db') {
   if (archivo !== ':memory:') mkdirSync(dirname(archivo), { recursive: true });
   const db = new DatabaseSync(archivo);
   db.exec(ESQUEMA);
+  migrar(db);
 
   // Si no hay bolsillos todavía, crea los iniciales.
   const { n } = db.prepare('SELECT COUNT(*) AS n FROM bolsillos').get();
   if (n === 0) {
-    const insertar = db.prepare('INSERT INTO bolsillos (nombre, orden, es_tarjeta) VALUES (?, ?, ?)');
-    BOLSILLOS_INICIALES.forEach((b, i) => insertar.run(b.nombre, i + 1, b.es_tarjeta));
+    const insertar = db.prepare('INSERT INTO bolsillos (nombre, emoji, orden, es_tarjeta) VALUES (?, ?, ?, ?)');
+    BOLSILLOS_INICIALES.forEach((b, i) => insertar.run(b.nombre, b.emoji, i + 1, b.es_tarjeta));
   }
   return db;
+}
+
+/**
+ * "Migraciones": cambios a la estructura de una base de datos que ya existe.
+ * CREATE TABLE IF NOT EXISTS no agrega columnas nuevas a una tabla vieja,
+ * así que aquí revisamos qué falta y lo agregamos sin perder los datos.
+ */
+function migrar(db) {
+  const columnas = db.prepare('PRAGMA table_info(bolsillos)').all().map((c) => c.name);
+  if (!columnas.includes('emoji')) {
+    db.exec('ALTER TABLE bolsillos ADD COLUMN emoji TEXT');
+    // Pone el emoji por defecto a los bolsillos iniciales que ya existían
+    const poner = db.prepare('UPDATE bolsillos SET emoji = ? WHERE nombre = ? AND emoji IS NULL');
+    for (const b of BOLSILLOS_INICIALES) poner.run(b.emoji, b.nombre);
+  }
 }
 
 /** Ejecuta una función dentro de una transacción: o se guarda todo, o nada. */
