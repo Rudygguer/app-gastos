@@ -9,7 +9,7 @@
 // Lee datos-prueba/datos-2026.json (sacado del Excel 2026, aproximado; esa carpeta
 // no se sube a git porque son datos personales).
 import { readFileSync, existsSync } from 'node:fs';
-import { abrirDB, crearBolsillosSugeridos } from '../src/db.js';
+import { abrirDB, crearBolsillosSugeridos, MEDIO_DEBITO, MEDIO_TARJETA } from '../src/db.js';
 import { crearUsuario } from '../src/auth.js';
 
 if (process.env.DATABASE_URL) {
@@ -39,10 +39,14 @@ try {
   } else {
     const datos = JSON.parse(readFileSync(ARCHIVO, 'utf8'));
     const bolsillos = new Map((await db.query('SELECT id, nombre FROM bolsillos WHERE usuario_id = $1', [u.id])).map((b) => [b.nombre, b.id]));
+    // Nombres del Excel → nombres nuevos
+    const NOMBRES = { Tarjeta: 'Tarjeta de crédito', 'Nequi/Efectivo': 'Nequi' };
     const buscar = (nombre) => {
-      if (!bolsillos.has(nombre)) throw new Error(`No existe el bolsillo "${nombre}"`);
-      return bolsillos.get(nombre);
+      const n = NOMBRES[nombre] || nombre;
+      if (!bolsillos.has(n)) throw new Error(`No existe el bolsillo "${n}"`);
+      return bolsillos.get(n);
     };
+    const tarjeta = await db.one('SELECT id FROM deudas WHERE usuario_id = $1 AND es_tarjeta', [u.id]);
     await db.transaccion(async (tx) => {
       await tx.run('DELETE FROM transferencias WHERE usuario_id = $1', [u.id]);
       await tx.run('DELETE FROM movimientos WHERE usuario_id = $1', [u.id]);
@@ -55,9 +59,12 @@ try {
         }
       }
       for (const m of datos.movimientos) {
-        await tx.run(`INSERT INTO movimientos (usuario_id, fecha, tipo, bolsillo_id, medio, valor, descripcion)
-                      VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-        [u.id, m.fecha, m.tipo, buscar(m.bolsillo), m.medio, m.valor, m.descripcion]);
+        // Los pagos de tarjeta ahora son "abonos" a la deuda de la tarjeta
+        const esPago = m.tipo === 'pago_tarjeta';
+        await tx.run(`INSERT INTO movimientos (usuario_id, fecha, tipo, bolsillo_id, medio, valor, descripcion, deuda_id)
+                      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [u.id, m.fecha, esPago ? 'abono' : m.tipo, buscar(m.bolsillo), m.medio === 'Tarjeta' && !esPago ? MEDIO_TARJETA : MEDIO_DEBITO,
+          m.valor, m.descripcion, esPago ? tarjeta.id : null]);
       }
     });
     console.log(`Listo: ${datos.quincenas.length} quincenas y ${datos.movimientos.length} movimientos de prueba.`);

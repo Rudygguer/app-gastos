@@ -32,7 +32,7 @@ const sha256 = (t) => createHash('sha256').update(t).digest('hex');
 
 // Letras y números fáciles de leer (sin 0/O ni 1/I/L, que se confunden)
 const ALFABETO = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-function bloque(n) {
+export function bloque(n) {
   let s = '';
   for (let i = 0; i < n; i++) s += ALFABETO[randomInt(ALFABETO.length)];
   return s;
@@ -135,7 +135,10 @@ function limitar(req, accion) {
   return () => lista.push(ahora); // llamar cuando el intento falla
 }
 
-const datosYo = (u) => ({ id: u.id, usuario: u.usuario, es_admin: u.es_admin, debe_cambiar: u.debe_cambiar });
+const datosYo = (u) => ({
+  id: u.id, usuario: u.usuario, es_admin: u.es_admin, debe_cambiar: u.debe_cambiar,
+  color_principal: u.color_principal, color_botones: u.color_botones, fondo: u.fondo,
+});
 
 // ===========================================================================
 // RUTAS PÚBLICAS (sin sesión)

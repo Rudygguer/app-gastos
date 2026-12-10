@@ -26,11 +26,22 @@ function preguntar(texto, oculto = false) {
   });
 }
 
+// Pide la contraseña dos veces; si algo sale mal, deja intentarlo de nuevo (hasta 3 veces).
 async function pedirContrasena() {
-  const c = await preguntar('Contraseña (mínimo 12 caracteres, no se ve al escribir): ', true);
-  validarContrasena(c);
-  if (c !== await preguntar('Repite la contraseña: ', true)) throw new Error('Las contraseñas no coinciden.');
-  return c;
+  for (let intento = 1; intento <= 3; intento++) {
+    const c = await preguntar('Contraseña (mínimo 12 caracteres, no se ve al escribir): ', true);
+    try {
+      validarContrasena(c);
+    } catch (e) {
+      console.log(`  ✖ ${e.message} (escribiste ${c.length} caracteres)\n`);
+      continue;
+    }
+    console.log(`  (escribiste ${c.length} caracteres)`);
+    const repetida = await preguntar('Repite la contraseña: ', true);
+    if (c === repetida) return c;
+    console.log(`  ✖ No coinciden: la primera tenía ${c.length} caracteres y la segunda ${repetida.length}. Intenta otra vez.\n`);
+  }
+  throw new Error('Demasiados intentos. Vuelve a correr el script.');
 }
 
 const comando = process.argv[2];

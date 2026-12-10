@@ -5,6 +5,7 @@
 // dibuja la pantalla que corresponde, pidiéndole los datos al servidor.
 import {
   api, pesos, leerPesos, fechaCorta, nombreMes, nombreQuincena, hoy, mesActual, moverMes, NOMBRE_TIPO,
+  MEDIO_DEBITO, MEDIO_TARJETA, MEDIO_DEUDOR, urlFondo, achicarImagen,
 } from './api.js';
 
 const vista = document.getElementById('vista');
@@ -109,16 +110,6 @@ async function conCarga(boton, fn) {
   try { await fn(); } catch (e) { aviso(e.message, 'error'); } finally { boton.disabled = false; }
 }
 
-function itemMovimiento(m) {
-  const signo = m.tipo === 'ingreso' ? '+' : '−';
-  return h('a', { href: `#/movimiento/${m.id}`, class: 'item' },
-    h('div', { class: 'item-principal' },
-      h('strong', {}, m.descripcion || NOMBRE_TIPO[m.tipo]),
-      h('small', {}, `${conEmoji(m.bolsillo, m.bolsillo_emoji)} · ${m.medio} · ${fechaCorta(m.fecha)}`)),
-    h('span', { class: m.tipo === 'ingreso' ? 'monto positivo' : 'monto' }, `${signo} ${pesos(m.valor)}`),
-    m.tipo === 'pago_tarjeta' ? h('span', { class: 'etiqueta-tipo' }, 'Pago tarjeta') : null);
-}
-
 // ===========================================================================
 // PANTALLAS
 // ===========================================================================
@@ -130,6 +121,7 @@ let yo = null;
 function ponerYo(datos) {
   yo = datos;
   document.body.classList.toggle('es-admin', Boolean(yo?.es_admin));
+  aplicarTema(yo);
 }
 
 const MIN_CONTRASENA = 12;
@@ -401,15 +393,103 @@ async function vistaAdmin() {
       : h('p', { class: 'vacio' }, 'Nadie ha creado invitaciones todavía.'));
 }
 
-async function vistaInicio() {
-  const d = await api('/inicio');
-  const t = d.tarjeta;
+const ENTRA = ['ingreso', 'devolucion'];
 
-  const estadoTarjeta = t.deuda <= 0
+function itemMovimiento(m, { soloLectura = false } = {}) {
+  const entra = ENTRA.includes(m.tipo);
+  const principal = m.descripcion
+    || (m.concepto ? conEmoji(m.concepto, m.concepto_emoji) : null)
+    || (m.deuda && m.tipo !== 'gasto' ? `${NOMBRE_TIPO[m.tipo]} · ${m.deuda}` : NOMBRE_TIPO[m.tipo]);
+  const detalle = [
+    conEmoji(m.bolsillo, m.bolsillo_emoji),
+    m.tipo === 'gasto' ? (m.medio === MEDIO_DEUDOR ? `lo pagó ${m.deuda}` : m.medio) : NOMBRE_TIPO[m.tipo],
+    m.descripcion && m.concepto ? m.concepto : null,
+    fechaCorta(m.fecha),
+  ].filter(Boolean).join(' · ');
+  return h(soloLectura ? 'div' : 'a', { href: soloLectura ? null : `#/movimiento/${m.id}`, class: 'item' },
+    h('div', { class: 'item-principal' }, h('strong', {}, principal), h('small', {}, detalle)),
+    h('span', { class: entra ? 'monto positivo' : 'monto' }, `${entra ? '+' : '−'} ${pesos(m.valor)}`),
+    m.tipo === 'gasto' && m.medio === MEDIO_TARJETA ? h('span', { class: 'etiqueta-tipo' }, '💳') : null);
+}
+
+/** La "tarjetica" de un bolsillo, con su color y su imagen de fondo. */
+function fichaBolsillo(b, href = null) {
+  const fondo = urlFondo(b.fondo);
+  const el = h(href ? 'a' : 'div', {
+    href,
+    class: ['bolsillo', b.activo ? '' : 'inactivo', b.color ? 'con-color' : '', fondo ? 'con-imagen' : ''].join(' '),
+  },
+  b.emoji ? h('span', { class: 'emoji-bolsillo', 'aria-hidden': 'true' }, b.emoji) : null,
+  h('span', { class: 'nombre' }, b.nombre),
+  h('span', { class: claseMonto(b.saldo) }, pesos(b.saldo)),
+  b.tipo === 'deuda' ? h('small', { class: 'chip' }, 'Para deuda') : b.se_entrega ? h('small', { class: 'chip' }, 'Se entrega') : null);
+  if (b.color) el.style.setProperty('--color-bolsillo', b.color);
+  // Capa oscura encima de la imagen para que el nombre y el saldo se lean bien
+  if (fondo) el.style.backgroundImage = `linear-gradient(rgba(0,0,0,.30), rgba(0,0,0,.60)), url("${fondo}")`;
+  return el;
+}
+
+/** Las tres cifras de tu Excel y el botón para cuadrar con el banco. */
+function bloqueCifras(c, { cuadrar = true } = {}) {
+  const fila = (texto, valor, ayuda, clase = '') => h('div', { class: `cifra ${clase}` },
+    h('div', {}, h('span', {}, texto), h('small', { class: 'sutil' }, ayuda)),
+    h('strong', { class: valor < 0 ? 'negativo' : '' }, pesos(valor)));
+  const resultado = h('p', { class: 'estado', hidden: true });
+  const banco = campoPesos({ required: true, placeholder: 'Lo que dice tu banco', 'aria-label': 'Saldo de tu banco' });
+  const form = h('form', {
+    class: 'fila-form',
+    onsubmit: (e) => {
+      e.preventDefault();
+      const dif = leerPesos(banco.value) - c.real;
+      resultado.hidden = false;
+      resultado.className = `estado ${dif === 0 ? 'ok' : 'alerta'}`;
+      resultado.textContent = dif === 0 ? '✓ ¡Cuadra perfecto con tu banco!'
+        : dif < 0 ? `Te faltan ${pesos(-dif)}: el banco tiene menos que la app. ¿Falta anotar algún gasto?`
+          : `Te sobran ${pesos(dif)}: el banco tiene más que la app. ¿Olvidaste anotar un ingreso o una devolución?`;
+    },
+  }, banco, h('button', { type: 'submit', class: 'boton' }, 'Cuadrar'));
+  return h('section', { class: 'tarjeta cifras' },
+    fila('Plata disponible', c.disponible, 'Bolsillos para gastos obligatorios'),
+    fila('Plata en bolsillo', c.en_bolsillo, 'Apartada para deudas: no se gasta'),
+    fila('Plata real en cuenta', c.real, 'Debería ser lo que dice tu banco', 'total'),
+    cuadrar ? h('details', { class: 'cuadrar' }, h('summary', {}, 'Cuadrar con el banco'), form, resultado) : null);
+}
+
+function tarjetaCredito(t) {
+  const estado = t.deuda <= 0
     ? h('p', { class: 'estado ok' }, t.deuda < 0 ? `Saldo a favor en la tarjeta: ${pesos(-t.deuda)}` : 'No debes nada en la tarjeta.')
     : t.diferencia >= 0
       ? h('p', { class: 'estado ok' }, `Te alcanza para pagarla. Te sobran ${pesos(t.diferencia)}.`)
       : h('p', { class: 'estado alerta' }, `Te faltan ${pesos(-t.diferencia)} para cubrir la deuda.`);
+  return h('div', { class: 'tarjeta' },
+    h('span', { class: 'sutil' }, '💳 Tarjeta de crédito'),
+    h('div', { class: 'fila-dato' }, h('span', {}, 'Debes'), h('strong', {}, pesos(Math.max(t.deuda, 0)))),
+    h('div', { class: 'fila-dato' }, h('span', {}, 'Apartado'), h('strong', {}, pesos(t.apartado))),
+    estado);
+}
+
+function barraProgreso(fraccion) {
+  const relleno = h('span', { class: 'relleno' });
+  relleno.style.width = `${Math.max(0, Math.min(1, fraccion)) * 100}%`;
+  return h('span', { class: 'barra' }, relleno);
+}
+
+/** Una deuda en una lista: cuánto falta, cuánto se ha pagado y una barra de progreso. */
+function itemDeuda(d, { soloLectura = false } = {}) {
+  const debo = d.direccion === 'debo';
+  const detalle = debo
+    ? [`Total ${pesos(d.total)}`, `abonado ${pesos(d.pagado)}`, d.apartado !== null ? `apartado ${pesos(d.apartado)}` : null]
+    : [`Total ${pesos(d.total)}`, `devuelto ${pesos(d.pagado)}`];
+  return h(soloLectura ? 'div' : 'a', { href: soloLectura ? null : `#/deuda/${d.id}`, class: `item ${d.activo ? '' : 'inactivo'}` },
+    h('div', { class: 'item-principal' },
+      h('strong', {}, conEmoji(d.nombre, d.emoji), h('span', { class: 'sutil' }, debo ? ' · le debo' : ' · me debe')),
+      h('small', {}, detalle.filter(Boolean).join(' · ')),
+      d.total > 0 ? barraProgreso(d.pagado / d.total) : null),
+    h('span', { class: d.pendiente > 0 && debo ? 'monto negativo' : 'monto' }, pesos(d.pendiente)));
+}
+
+async function vistaInicio() {
+  const d = await api('/inicio');
 
   if (d.sin_bolsillos) {
     return h('div', {},
@@ -417,7 +497,9 @@ async function vistaInicio() {
       h('div', { class: 'tarjeta bienvenida' },
         h('h2', {}, `¡Hola, ${yo?.usuario || ''}! 👋`),
         h('p', {}, 'Tu cuenta está vacía. Primero crea tus bolsillos: los "sobres" donde repartes cada quincena.'),
-        h('p', { class: 'sutil' }, 'Sugeridos: 🏠 Apartamento, 👩 Mamá, 🚌 Transporte, 📅 Gastos fijos, 💵 Libre, 🚨 Emergencia, 🛍️ Antojos y 💳 Tarjeta. Después puedes renombrarlos, ocultarlos o agregar más.'),
+        h('p', { class: 'sutil' }, 'Sugeridos: 🏠 Apartamento, 👩 Mamá, 🚌 Transporte, 📅 Gastos fijos, 💵 Nequi, 🚨 Emergencia, ',
+          '🛍️ Únicos, 🗃️ Caja y 💳 Tarjeta de crédito, con sus conceptos (Mercado, Luz, HBO…). ',
+          'Después puedes renombrarlos, ocultarlos o agregar más.'),
         h('div', { class: 'acciones' },
           h('button', {
             type: 'button', class: 'boton boton-primario',
@@ -430,86 +512,150 @@ async function vistaInicio() {
           h('a', { href: '#/bolsillos', class: 'boton' }, 'Crearlos yo'))));
   }
 
+  const t = d.tarjeta;
   return h('div', {},
     titulo('Inicio'),
     d.ultima_quincena ? null : h('div', { class: 'tarjeta bienvenida' },
-      h('h2', {}, '¡Bienvenido!'),
+      h('h2', {}, '¡Bienvenido/a!'),
       h('p', {}, 'Empieza registrando tu primera quincena: escribe el sueldo y cuánto va a cada bolsillo.'),
       h('a', { href: '#/quincena/nueva', class: 'boton boton-primario' }, 'Registrar quincena')),
 
     h('section', { class: 'resumen-superior' },
-      h('div', { class: 'tarjeta destacada' },
-        h('span', { class: 'sutil' }, 'Total en bolsillos'),
-        h('span', { class: `cifra-grande ${d.total < 0 ? 'negativo' : ''}` }, pesos(d.total)),
-        d.ultima_quincena ? h('small', { class: 'sutil' }, `Última: ${nombreQuincena(d.ultima_quincena.fecha)}`) : null),
-      h('div', { class: 'tarjeta' },
-        h('span', { class: 'sutil' }, 'Tarjeta de crédito'),
-        h('div', { class: 'fila-dato' }, h('span', {}, 'Debes'), h('strong', {}, pesos(Math.max(t.deuda, 0)))),
-        h('div', { class: 'fila-dato' }, h('span', {}, 'Apartado'), h('strong', {}, pesos(t.apartado))),
-        estadoTarjeta)),
+      bloqueCifras(d.cifras),
+      t ? tarjetaCredito(t) : null),
 
     h('div', { class: 'acciones' },
       h('a', { href: '#/quincena/nueva', class: 'boton' }, 'Nueva quincena'),
       h('a', { href: '#/transferencia/nueva', class: 'boton' }, 'Transferir'),
-      h('a', { href: '#/movimiento/nuevo?tipo=pago_tarjeta', class: 'boton' }, 'Pagar tarjeta')),
+      t ? h('a', { href: `#/movimiento/nuevo?tipo=abono&deuda=${t.id}`, class: 'boton' }, 'Pagar tarjeta') : null,
+      h('a', { href: '#/deudas', class: 'boton' }, 'Deudas')),
+
+    d.deudas.length ? [
+      h('div', { class: 'titulo-seccion' }, h('h2', {}, 'Deudas'), h('a', { href: '#/deudas' }, 'Ver todas')),
+      h('div', { class: 'lista tarjeta' }, d.deudas.map((x) => itemDeuda(x))),
+    ] : null,
 
     h('h2', {}, 'Bolsillos'),
     h('div', { class: 'grilla-bolsillos' },
-      d.bolsillos.map((b) => h('a', { href: `#/movimientos?bolsillo=${b.id}&mes=${mesActual()}`, class: `bolsillo ${b.activo ? '' : 'inactivo'}` },
-        b.emoji ? h('span', { class: 'emoji-bolsillo', 'aria-hidden': 'true' }, b.emoji) : null,
-        h('span', { class: 'nombre' }, b.nombre),
-        h('span', { class: claseMonto(b.saldo) }, pesos(b.saldo))))),
+      d.bolsillos.map((b) => fichaBolsillo(b, `#/movimientos?bolsillo=${b.id}&mes=${mesActual()}`))),
 
     h('div', { class: 'titulo-seccion' }, h('h2', {}, 'Últimos movimientos'), h('a', { href: '#/movimientos' }, 'Ver todos')),
     d.ultimos_movimientos.length
-      ? h('div', { class: 'lista tarjeta' }, d.ultimos_movimientos.map(itemMovimiento))
+      ? h('div', { class: 'lista tarjeta' }, d.ultimos_movimientos.map((m) => itemMovimiento(m)))
       : h('p', { class: 'sutil' }, 'Todavía no hay movimientos.'));
 }
 
-async function vistaMovimiento(params, idEditar) {
-  const [bolsillos, { medios }, mov] = await Promise.all([
-    api('/bolsillos'), api('/opciones'), idEditar ? api(`/movimientos/${idEditar}`) : null,
-  ]);
+const AYUDA_TIPO = {
+  gasto: 'Elige el concepto (o el bolsillo) y cómo pagaste.',
+  ingreso: 'Entra plata extra a un bolsillo (fuera del sueldo).',
+  abono: 'Pagas una deuda que tienes (la tarjeta o, por ejemplo, a tu mamá): sale del bolsillo y baja la deuda.',
+  prestamo: 'Le prestas plata a alguien: sale del bolsillo y sube lo que te debe.',
+  devolucion: 'Alguien te devuelve plata: entra al bolsillo (por ejemplo, a la Caja) y baja lo que te debe.',
+};
+const AYUDA_MEDIO = {
+  [MEDIO_DEBITO]: 'La plata sale del bolsillo.',
+  [MEDIO_TARJETA]: 'La plata pasa de este bolsillo al bolsillo de la tarjeta, y sube lo que debes en la tarjeta.',
+  [MEDIO_DEUDOR]: 'No sale plata de tu banco: el gasto se descuenta de lo que esa persona te debe.',
+};
 
+async function vistaMovimiento(params, idEditar) {
+  const [bolsillos, conceptos, deudas, mov] = await Promise.all([
+    api('/bolsillos'), api('/conceptos'), api('/deudas'), idEditar ? api(`/movimientos/${idEditar}`) : null,
+  ]);
   const tipoInicial = mov?.tipo || params.get('tipo') || 'gasto';
-  const tarjeta = bolsillos.find((b) => b.es_tarjeta);
+  const medioInicial = mov?.medio || (params.get('medio') === 'deudor' ? MEDIO_DEUDOR : MEDIO_DEBITO);
+  const deudaInicial = mov?.deuda_id || params.get('deuda') || '';
 
   const valor = campoPesos({ name: 'valor', required: true, class: 'input-grande', placeholder: '0', value: mov?.valor, autofocus: !mov });
+  const concepto = h('select', { name: 'concepto' });
   const bolsillo = h('select', { name: 'bolsillo', required: true });
-  const medio = h('select', { name: 'medio', required: true });
+  const medio = h('select', { name: 'medio' }, opcionesSelect([MEDIO_DEBITO, MEDIO_TARJETA, MEDIO_DEUDOR].map((m) => ({ valor: m, texto: m })), medioInicial));
+  const deuda = h('select', { name: 'deuda' });
   const fecha = h('input', { type: 'date', name: 'fecha', required: true, value: mov?.fecha || hoy() });
-  const descripcion = h('input', { name: 'descripcion', maxlength: 200, placeholder: 'Ej: Mercado D1', value: mov?.descripcion || '' });
-  const radios = ['gasto', 'ingreso', 'pago_tarjeta'].map((t) => h('input', {
-    type: 'radio', name: 'tipo', value: t, checked: t === tipoInicial, onchange: () => actualizar(true),
+  const descripcion = h('input', { name: 'descripcion', maxlength: 200, placeholder: 'Opcional', value: mov?.descripcion || '' });
+  const radios = Object.keys(NOMBRE_TIPO).map((t) => h('input', {
+    type: 'radio', name: 'tipo', value: t, checked: t === tipoInicial, onchange: () => actualizar(),
   }));
+  const tipoActual = () => radios.find((r) => r.checked).value;
 
-  function actualizar(cambioTipo) {
-    const tipo = radios.find((r) => r.checked).value;
-    const visibles = bolsillos.filter((b) => b.activo || b.id === mov?.bolsillo_id);
-    const bolsilloSel = cambioTipo && tipo === 'pago_tarjeta' && tarjeta ? tarjeta.id
-      : bolsillo.value || mov?.bolsillo_id || params.get('bolsillo') || '';
-    bolsillo.replaceChildren(...opcionesSelect(
-      visibles.map((b) => ({ valor: b.id, texto: `${conEmoji(b.nombre, b.emoji)} (${pesos(b.saldo)})` })), bolsilloSel, { vacio: 'Elige un bolsillo' }));
-    const mediosValidos = tipo === 'pago_tarjeta' ? medios.filter((m) => m !== 'Tarjeta') : medios;
-    const medioSel = mediosValidos.includes(medio.value) ? medio.value
-      : (mov?.medio && mediosValidos.includes(mov.medio) ? mov.medio : mediosValidos[0]);
-    medio.replaceChildren(...opcionesSelect(mediosValidos.map((m) => ({ valor: m, texto: m })), medioSel));
-    ayudaTipo.textContent = {
-      gasto: 'Sale plata del bolsillo. Si pagas con Tarjeta, también sube la deuda de la tarjeta.',
-      ingreso: 'Entra plata extra al bolsillo (fuera del sueldo).',
-      pago_tarjeta: 'Sale plata del bolsillo (normalmente "Tarjeta") y baja la deuda de la tarjeta.',
-    }[tipo];
+  // Conceptos agrupados por bolsillo
+  const activos = conceptos.filter((c) => c.activo || c.id === mov?.concepto_id);
+  const grupos = new Map();
+  for (const c of activos) {
+    const clave = conEmoji(c.bolsillo, c.bolsillo_emoji);
+    if (!grupos.has(clave)) grupos.set(clave, []);
+    grupos.get(clave).push(c);
   }
+  concepto.append(h('option', { value: '' }, 'Sin concepto (elijo el bolsillo)'),
+    ...[...grupos].map(([nombre, lista]) => h('optgroup', { label: nombre },
+      lista.map((c) => h('option', { value: c.id, selected: c.id === mov?.concepto_id || String(c.id) === params.get('concepto') }, conEmoji(c.nombre, c.emoji))))));
+
+  const visibles = bolsillos.filter((b) => b.activo || b.id === mov?.bolsillo_id);
+  bolsillo.append(...opcionesSelect(
+    visibles.map((b) => ({ valor: b.id, texto: `${conEmoji(b.nombre, b.emoji)} (${pesos(b.saldo)})` })),
+    mov?.bolsillo_id || params.get('bolsillo') || '', { vacio: 'Elige un bolsillo' }));
+
+  const cConcepto = campo('Concepto', concepto, 'El concepto elige solo el bolsillo. Puedes crear los tuyos en Más → Conceptos.');
+  const cMedio = campo('¿Cómo pagaste?', medio);
+  const ayudaMedio = cMedio.querySelector('.ayuda') || cMedio.appendChild(h('small', { class: 'ayuda' }));
+  const cDeuda = campo('Deuda', deuda);
+  const ayudaDeuda = cDeuda.appendChild(h('small', { class: 'ayuda' }));
   const ayudaTipo = h('small', { class: 'ayuda' });
 
-  const datos = () => ({
-    tipo: radios.find((r) => r.checked).value,
-    valor: leerPesos(valor.value),
-    bolsillo_id: Number(bolsillo.value),
-    medio: medio.value,
-    fecha: fecha.value,
-    descripcion: descripcion.value,
+  /** ¿Este tipo de movimiento necesita elegir una deuda o persona? ¿Cuáles? */
+  function deudasPara(tipo) {
+    if (tipo === 'abono') return deudas.filter((d) => d.direccion === 'debo' && (d.activo || d.id === Number(deudaInicial)));
+    if (tipo === 'prestamo' || tipo === 'devolucion' || (tipo === 'gasto' && medio.value === MEDIO_DEUDOR)) {
+      return deudas.filter((d) => d.direccion === 'me_deben' && (d.activo || d.id === Number(deudaInicial)));
+    }
+    return null;
+  }
+
+  function actualizar() {
+    const tipo = tipoActual();
+    cConcepto.hidden = tipo !== 'gasto';
+    cMedio.hidden = tipo !== 'gasto';
+    ayudaMedio.textContent = AYUDA_MEDIO[medio.value];
+    ayudaTipo.textContent = AYUDA_TIPO[tipo];
+    const lista = deudasPara(tipo);
+    cDeuda.hidden = !lista;
+    deuda.required = Boolean(lista);
+    if (lista) {
+      cDeuda.querySelector('.etiqueta').textContent = tipo === 'abono' ? 'Deuda que pagas' : tipo === 'gasto' ? '¿Quién lo pagó?' : 'Persona';
+      const sel = deuda.value || deudaInicial;
+      deuda.replaceChildren(...opcionesSelect(lista.map((d) => ({ valor: d.id, texto: `${conEmoji(d.nombre, d.emoji)} (${pesos(d.pendiente)})` })),
+        sel, { vacio: 'Elige…' }));
+      ayudaDeuda.textContent = lista.length ? '' : 'Todavía no hay a quién elegir: créalo en Deudas.';
+      // Para abonar, por defecto sale del bolsillo de esa deuda
+      if (tipo === 'abono' && !mov) {
+        const d = deudas.find((x) => String(x.id) === String(deuda.value));
+        if (d?.bolsillo_id) bolsillo.value = d.bolsillo_id;
+      }
+    }
+  }
+  concepto.addEventListener('change', () => {
+    const c = conceptos.find((x) => String(x.id) === concepto.value);
+    if (c) bolsillo.value = c.bolsillo_id;
   });
+  medio.addEventListener('change', actualizar);
+  deuda.addEventListener('change', () => {
+    const d = deudas.find((x) => String(x.id) === deuda.value);
+    if (tipoActual() === 'abono' && d?.bolsillo_id) bolsillo.value = d.bolsillo_id;
+  });
+
+  const datos = () => {
+    const tipo = tipoActual();
+    return {
+      tipo,
+      valor: leerPesos(valor.value),
+      bolsillo_id: Number(bolsillo.value) || null,
+      concepto_id: tipo === 'gasto' ? Number(concepto.value) || null : null,
+      medio: tipo === 'gasto' ? medio.value : undefined,
+      deuda_id: deudasPara(tipo) ? Number(deuda.value) || null : null,
+      fecha: fecha.value,
+      descripcion: descripcion.value,
+    };
+  };
 
   const guardar = h('button', { type: 'submit', class: 'boton boton-primario' }, mov ? 'Guardar cambios' : 'Guardar');
   const otro = mov ? null : h('button', { type: 'button', class: 'boton' }, 'Guardar y agregar otro');
@@ -527,7 +673,7 @@ async function vistaMovimiento(params, idEditar) {
         descripcion.value = '';
         valor.focus();
       } else {
-        location.hash = '#/';
+        history.length > 1 ? history.back() : (location.hash = '#/');
       }
     }
   }
@@ -538,8 +684,10 @@ async function vistaMovimiento(params, idEditar) {
       radios.map((r) => h('label', {}, r, h('span', {}, NOMBRE_TIPO[r.value])))),
     ayudaTipo,
     campo('Valor', valor),
+    cConcepto,
+    cMedio,
+    cDeuda,
     campo('Bolsillo', bolsillo),
-    campo('Medio de pago', medio),
     campo('Fecha', fecha),
     campo('Descripción', descripcion),
     h('div', { class: 'acciones' }, guardar, otro,
@@ -553,8 +701,7 @@ async function vistaMovimiento(params, idEditar) {
         }),
       }, 'Borrar') : null));
 
-  // Si llegas desde "Pagar tarjeta", preselecciona el bolsillo Tarjeta
-  actualizar(!mov && tipoInicial === 'pago_tarjeta');
+  actualizar();
   return h('div', {}, titulo(mov ? 'Editar movimiento' : 'Nuevo movimiento'), form);
 }
 
@@ -598,7 +745,7 @@ async function vistaMovimientos(params) {
     movs.length
       ? [...grupos].map(([fecha, lista]) => h('section', {},
         h('h3', { class: 'fecha-grupo' }, fechaCorta(fecha)),
-        h('div', { class: 'lista tarjeta' }, lista.map(itemMovimiento))))
+        h('div', { class: 'lista tarjeta' }, lista.map((m) => itemMovimiento(m)))))
       : h('p', { class: 'vacio' }, 'No hay movimientos con estos filtros.'));
 }
 
@@ -765,13 +912,135 @@ async function vistaNuevaTransferencia() {
     h('div', { class: 'acciones' }, guardar)));
 }
 
+// ---------------------------------------------------------------------------
+// Colores y fondos (Parte 4)
+// ---------------------------------------------------------------------------
+const PALETA = [
+  ['#1f4e79', 'Azul'], ['#2563eb', 'Azul claro'], ['#0f766e', 'Verde azulado'], ['#16a34a', 'Verde'],
+  ['#65a30d', 'Lima'], ['#ca8a04', 'Mostaza'], ['#ea580c', 'Naranja'], ['#dc2626', 'Rojo'],
+  ['#db2777', 'Rosado'], ['#9333ea', 'Morado'], ['#6b7280', 'Gris'], ['#374151', 'Carbón'],
+];
+const NOMBRE_FONDO = {
+  atardecer: 'Atardecer', oceano: 'Océano', bosque: 'Bosque', lavanda: 'Lavanda',
+  durazno: 'Durazno', noche: 'Noche', puntos: 'Puntos', ondas: 'Ondas',
+};
+
+/** Muestra de color (un circulito). El color se pone con CSSOM porque la CSP no deja usar style="". */
+function muestraColor(color, extra = {}) {
+  const el = h('button', { type: 'button', class: 'muestra-color', ...extra });
+  el.style.setProperty('--muestra', color);
+  return el;
+}
+
+/** 12 colores + "otro color" + "por defecto". alElegir(color | null) */
+function selectorColor(actual, alElegir, { textoDefecto = 'Por defecto' } = {}) {
+  const otro = h('input', { type: 'color', value: actual || '#1f4e79', 'aria-label': 'Otro color' });
+  otro.addEventListener('change', () => alElegir(otro.value));
+  return h('div', { class: 'selector-color' },
+    PALETA.map(([c, nombre]) => muestraColor(c, {
+      title: nombre, 'aria-label': nombre, 'aria-pressed': String(c === actual), onclick: () => alElegir(c),
+    })),
+    h('label', { class: 'otro-color', title: 'Otro color' }, otro, h('span', {}, 'Otro color')),
+    h('button', { type: 'button', class: 'boton boton-pequeno', onclick: () => alElegir(null) }, textoDefecto));
+}
+
+/** Miniaturas de la galería + tus imágenes + "subir una". alElegir('galeria:x' | 'imagen:n' | null) */
+function selectorFondo(actual, imagenes, alElegir) {
+  const miniatura = (valor, texto) => {
+    const b = h('button', {
+      type: 'button', class: 'miniatura', 'aria-label': texto, title: texto, 'aria-pressed': String(valor === actual), onclick: () => alElegir(valor),
+    }, h('span', {}, texto));
+    b.style.backgroundImage = `url("${urlFondo(valor)}")`;
+    return b;
+  };
+  const archivo = h('input', { type: 'file', accept: 'image/*', hidden: true });
+  const subir = h('button', { type: 'button', class: 'miniatura subir', onclick: () => archivo.click() }, h('span', {}, '＋ Subir foto'));
+  archivo.addEventListener('change', () => conCarga(subir, async () => {
+    const f = archivo.files[0];
+    if (!f) return;
+    const datos = await achicarImagen(f);
+    const r = await api('/imagenes', { metodo: 'POST', datos: { datos } });
+    aviso('Imagen subida.');
+    await alElegir(r.fondo);
+  }));
+  return h('div', { class: 'selector-fondo' },
+    h('button', { type: 'button', class: 'miniatura ninguno', 'aria-pressed': String(!actual), onclick: () => alElegir(null) }, h('span', {}, 'Sin fondo')),
+    Object.entries(NOMBRE_FONDO).map(([k, texto]) => miniatura(`galeria:${k}`, texto)),
+    imagenes.map((img) => miniatura(`imagen:${img.id}`, 'Tu foto')),
+    subir, archivo);
+}
+
+/** Pone los colores y el fondo de la persona en toda la app. */
+function aplicarTema(p) {
+  const raiz = document.documentElement.style;
+  if (p?.color_principal) raiz.setProperty('--azul', p.color_principal); else raiz.removeProperty('--azul');
+  if (p?.color_botones) raiz.setProperty('--boton', p.color_botones); else raiz.removeProperty('--boton');
+  const fondo = urlFondo(p?.fondo);
+  document.body.classList.toggle('con-fondo', Boolean(fondo));
+  document.body.style.backgroundImage = fondo ? `url("${fondo}")` : '';
+  // Los fondos "puntos" y "ondas" son patrones pequeños que se repiten
+  document.body.classList.toggle('fondo-patron', /galeria:(puntos|ondas)/.test(p?.fondo || ''));
+}
+
+async function vistaPersonalizar() {
+  const imagenes = await api('/imagenes');
+  const guardar = async (cambio) => {
+    const p = await api('/preferencias', {
+      metodo: 'PUT',
+      datos: { color_principal: yo.color_principal, color_botones: yo.color_botones, fondo: yo.fondo, ...cambio },
+    });
+    Object.assign(yo, p);
+    aplicarTema(yo);
+    aviso('Guardado.');
+    router();
+  };
+  return h('div', {},
+    titulo('Personalizar'),
+    h('p', { class: 'sutil' }, 'Esto solo cambia cómo ves TÚ la app. Cada persona tiene sus propios colores. ',
+      'El color y la imagen de cada bolsillo se cambian en Bolsillos.'),
+    h('section', { class: 'tarjeta' }, h('h2', {}, 'Color principal'),
+      h('p', { class: 'sutil' }, 'La barra de arriba, los enlaces y lo que está seleccionado.'),
+      selectorColor(yo.color_principal, (c) => guardar({ color_principal: c }))),
+    h('section', { class: 'tarjeta' }, h('h2', {}, 'Color de los botones'),
+      h('p', {}, h('button', { type: 'button', class: 'boton boton-primario' }, 'Así se ve un botón')),
+      selectorColor(yo.color_botones, (c) => guardar({ color_botones: c }), { textoDefecto: 'Igual al principal' })),
+    h('section', { class: 'tarjeta' }, h('h2', {}, 'Imagen de fondo de la app'),
+      selectorFondo(yo.fondo, imagenes, (f) => guardar({ fondo: f }))),
+    imagenes.length ? h('section', { class: 'tarjeta' }, h('h2', {}, `Tus fotos (${imagenes.length} de 30)`),
+      h('p', { class: 'sutil' }, 'Si borras una foto, se quita de donde la estés usando.'),
+      h('div', { class: 'selector-fondo' }, imagenes.map((img) => {
+        const b = h('button', {
+          type: 'button', class: 'miniatura', 'aria-label': 'Borrar esta foto',
+          onclick: (e) => conCarga(e.currentTarget, async () => {
+            if (!confirm('¿Borrar esta foto? No se puede deshacer.')) return;
+            await api(`/imagenes/${img.id}`, { metodo: 'DELETE' });
+            if (yo.fondo === `imagen:${img.id}`) { yo.fondo = null; aplicarTema(yo); }
+            aviso('Foto borrada.');
+            router();
+          }),
+        }, h('span', {}, '🗑 Borrar'));
+        b.style.backgroundImage = `url("/api/imagenes/${img.id}")`;
+        return b;
+      }))) : null);
+}
+
+// ---------------------------------------------------------------------------
+// Bolsillos
+// ---------------------------------------------------------------------------
 async function vistaBolsillos() {
-  const bolsillos = await api('/bolsillos');
+  const [bolsillos, imagenes] = await Promise.all([api('/bolsillos'), api('/imagenes')]);
   const recargar = () => router();
+  const cambiar = async (b, datos, mensaje) => {
+    await api(`/bolsillos/${b.id}`, { metodo: 'PUT', datos });
+    if (mensaje) aviso(mensaje);
+    recargar();
+  };
 
   // --- Formulario para agregar un bolsillo (con su emoji) ---
   let emojiNuevo = null;
   const nuevo = h('input', { required: true, maxlength: 40, placeholder: 'Nombre del bolsillo' });
+  const tipoNuevo = h('select', { 'aria-label': 'Tipo de bolsillo' },
+    h('option', { value: 'normal' }, 'Para gastos'), h('option', { value: 'deuda' }, 'Para una deuda'));
   const agregar = h('button', { type: 'submit', class: 'boton boton-primario' }, 'Agregar');
   const botonEmojiNuevo = h('button', { type: 'button', class: 'boton-emoji', 'aria-label': 'Elegir emoji del bolsillo nuevo' }, '😀');
   const panelNuevo = h('div', { class: 'panel-emoji', hidden: true });
@@ -782,20 +1051,39 @@ async function vistaBolsillos() {
   }));
   botonEmojiNuevo.addEventListener('click', () => { panelNuevo.hidden = !panelNuevo.hidden; });
 
-  /** Botón con el emoji del bolsillo; al tocarlo abre el selector debajo. */
-  function editorEmoji(b) {
-    const panel = h('div', { class: 'panel-emoji', hidden: true });
-    panel.append(selectorEmoji((e) => conCarga(boton, async () => {
-      await api(`/bolsillos/${b.id}`, { metodo: 'PUT', datos: { emoji: e } });
-      aviso(e ? `Emoji de "${b.nombre}" cambiado a ${e}` : `"${b.nombre}" quedó sin emoji.`);
-      recargar();
-    })));
+  /** Panel para cambiar emoji, tipo, "se entrega", color e imagen de un bolsillo. */
+  function editor(b) {
+    const panel = h('div', { class: 'panel-editor', hidden: true });
+    const se = h('input', { type: 'checkbox', checked: b.se_entrega, disabled: b.tipo === 'deuda' });
+    se.addEventListener('change', () => cambiar(b, { se_entrega: se.checked }, se.checked
+      ? `"${b.nombre}" ya no cuenta en "Plata disponible": esa plata se entrega al repartir.`
+      : `"${b.nombre}" vuelve a contar en "Plata disponible".`));
+    const tipo = h('select', { disabled: b.es_tarjeta },
+      opcionesSelect([
+        { valor: 'normal', texto: 'Para gastos (cuenta en Plata disponible)' },
+        { valor: 'deuda', texto: 'Para una deuda (cuenta en Plata en bolsillo)' },
+      ], b.tipo));
+    tipo.addEventListener('change', () => cambiar(b, { tipo: tipo.value }, 'Tipo cambiado.'));
+    panel.append(
+      h('h3', {}, 'Emoji'), selectorEmoji((e) => cambiar(b, { emoji: e }, e ? `Emoji cambiado a ${e}` : 'Quedó sin emoji.')),
+      campo('Tipo', tipo, b.es_tarjeta ? 'El bolsillo de la tarjeta siempre es para deuda.' : null),
+      h('label', { class: 'casilla' }, se, h('span', {}, 'Se entrega al repartir'),
+        h('small', { class: 'ayuda' }, 'Márcalo si esa plata sale de tu cuenta apenas la repartes (ej. Nequi, Transporte). Así no se suma en las tres cifras.')),
+      h('h3', {}, 'Color'), selectorColor(b.color, (c) => cambiar(b, { color: c }, 'Color cambiado.'), { textoDefecto: 'Sin color' }),
+      h('h3', {}, 'Imagen de fondo'), selectorFondo(b.fondo, imagenes, (f) => cambiar(b, { fondo: f }, 'Imagen cambiada.')),
+      h('h3', {}, 'Así se ve'), h('div', { class: 'grilla-bolsillos vista-previa' }, fichaBolsillo(b)));
     const boton = h('button', {
-      type: 'button', class: 'boton-emoji', 'aria-label': `Cambiar emoji de ${b.nombre}`,
+      type: 'button', class: 'boton-emoji', 'aria-label': `Personalizar ${b.nombre}`,
       onclick: () => { panel.hidden = !panel.hidden; },
     }, b.emoji || '＋');
     return { boton, panel };
   }
+
+  const etiquetas = (b) => [
+    b.es_tarjeta ? 'Tarjeta de crédito' : b.tipo === 'deuda' ? 'Para deuda' : null,
+    b.se_entrega ? 'Se entrega' : null,
+    b.activo ? `Saldo ${pesos(b.saldo)}` : `Oculto · saldo ${pesos(b.saldo)}`,
+  ].filter(Boolean).join(' · ');
 
   return h('div', {},
     titulo('Bolsillos'),
@@ -804,70 +1092,386 @@ async function vistaBolsillos() {
       onsubmit: (e) => {
         e.preventDefault();
         conCarga(agregar, async () => {
-          await api('/bolsillos', { metodo: 'POST', datos: { nombre: nuevo.value, emoji: emojiNuevo } });
+          await api('/bolsillos', { metodo: 'POST', datos: { nombre: nuevo.value, emoji: emojiNuevo, tipo: tipoNuevo.value } });
           aviso('Bolsillo agregado.');
           recargar();
         });
       },
-    }, h('div', { class: 'fila-form' }, botonEmojiNuevo, nuevo, agregar), panelNuevo),
-    h('p', { class: 'sutil' }, 'Toca el emoji para cambiarlo. Ocultar un bolsillo no borra su historial: deja de aparecer en los formularios.'),
+    }, h('div', { class: 'fila-form' }, botonEmojiNuevo, nuevo, tipoNuevo, agregar), panelNuevo),
+    h('p', { class: 'sutil' }, 'Toca el emoji de un bolsillo para cambiar su emoji, su tipo, su color o su imagen. ',
+      'Ocultar un bolsillo no borra su historial: deja de aparecer en los formularios.'),
     h('div', { class: 'lista tarjeta' }, bolsillos.map((b, i) => {
-      const { boton, panel } = editorEmoji(b);
-      return h('div', { class: `item ${b.activo ? '' : 'inactivo'}` },
-      boton,
-      h('div', { class: 'item-principal' },
-        h('strong', {}, b.nombre, b.es_tarjeta ? ' 💳' : ''),
-        h('small', {}, [b.es_tarjeta ? 'Bolsillo de la tarjeta' : null, b.activo ? `Saldo ${pesos(b.saldo)}` : `Oculto · saldo ${pesos(b.saldo)}`].filter(Boolean).join(' · '))),
-      h('div', { class: 'botones-item' },
-        h('button', {
-          type: 'button', class: 'boton-icono', 'aria-label': `Subir ${b.nombre}`, disabled: i === 0,
-          onclick: (e) => conCarga(e.currentTarget, async () => { await api(`/bolsillos/${b.id}/mover`, { metodo: 'POST', datos: { direccion: 'arriba' } }); recargar(); }),
-        }, '↑'),
-        h('button', {
-          type: 'button', class: 'boton-icono', 'aria-label': `Bajar ${b.nombre}`, disabled: i === bolsillos.length - 1,
-          onclick: (e) => conCarga(e.currentTarget, async () => { await api(`/bolsillos/${b.id}/mover`, { metodo: 'POST', datos: { direccion: 'abajo' } }); recargar(); }),
-        }, '↓'),
-        h('button', {
-          type: 'button', class: 'boton boton-pequeno',
-          onclick: (e) => conCarga(e.currentTarget, async () => {
-            const nombre = prompt('Nuevo nombre del bolsillo:', b.nombre);
-            if (!nombre || nombre === b.nombre) return;
-            await api(`/bolsillos/${b.id}`, { metodo: 'PUT', datos: { nombre } });
-            aviso('Bolsillo renombrado.');
-            recargar();
-          }),
-        }, 'Renombrar'),
-        h('button', {
-          type: 'button', class: 'boton boton-pequeno',
-          onclick: (e) => conCarga(e.currentTarget, async () => {
-            if (b.activo && b.saldo !== 0 && !confirm(`"${b.nombre}" todavía tiene ${pesos(b.saldo)}. ¿Ocultarlo igual?`)) return;
-            await api(`/bolsillos/${b.id}`, { metodo: 'PUT', datos: { activo: !b.activo } });
-            recargar();
-          }),
-        }, b.activo ? 'Ocultar' : 'Mostrar'),
-        b.es_tarjeta ? null : h('button', {
-          type: 'button', class: 'boton boton-pequeno',
-          onclick: (e) => conCarga(e.currentTarget, async () => {
-            if (!confirm(`¿Usar "${b.nombre}" como el bolsillo donde apartas la plata para pagar la tarjeta?`)) return;
-            await api(`/bolsillos/${b.id}`, { metodo: 'PUT', datos: { es_tarjeta: true } });
-            aviso(`"${b.nombre}" es ahora el bolsillo de la tarjeta.`);
-            recargar();
-          }),
-        }, 'Es la tarjeta')),
-      panel);
+      const { boton, panel } = editor(b);
+      return h('div', { class: `item item-con-panel ${b.activo ? '' : 'inactivo'}` },
+        h('div', { class: 'fila-item' },
+          boton,
+          h('div', { class: 'item-principal' }, h('strong', {}, b.nombre), h('small', {}, etiquetas(b))),
+          h('div', { class: 'botones-item' },
+            h('button', {
+              type: 'button', class: 'boton-icono', 'aria-label': `Subir ${b.nombre}`, disabled: i === 0,
+              onclick: (e) => conCarga(e.currentTarget, async () => { await api(`/bolsillos/${b.id}/mover`, { metodo: 'POST', datos: { direccion: 'arriba' } }); recargar(); }),
+            }, '↑'),
+            h('button', {
+              type: 'button', class: 'boton-icono', 'aria-label': `Bajar ${b.nombre}`, disabled: i === bolsillos.length - 1,
+              onclick: (e) => conCarga(e.currentTarget, async () => { await api(`/bolsillos/${b.id}/mover`, { metodo: 'POST', datos: { direccion: 'abajo' } }); recargar(); }),
+            }, '↓'),
+            h('button', {
+              type: 'button', class: 'boton boton-pequeno',
+              onclick: (e) => conCarga(e.currentTarget, async () => {
+                const nombre = prompt('Nuevo nombre del bolsillo:', b.nombre);
+                if (!nombre || nombre === b.nombre) return;
+                await cambiar(b, { nombre }, 'Bolsillo renombrado.');
+              }),
+            }, 'Renombrar'),
+            h('button', {
+              type: 'button', class: 'boton boton-pequeno',
+              onclick: (e) => conCarga(e.currentTarget, async () => {
+                if (b.activo && b.saldo !== 0 && !confirm(`"${b.nombre}" todavía tiene ${pesos(b.saldo)}. ¿Ocultarlo igual?`)) return;
+                await cambiar(b, { activo: !b.activo });
+              }),
+            }, b.activo ? 'Ocultar' : 'Mostrar'),
+            b.es_tarjeta ? null : h('button', {
+              type: 'button', class: 'boton boton-pequeno',
+              onclick: (e) => conCarga(e.currentTarget, async () => {
+                if (!confirm(`¿Usar "${b.nombre}" como el bolsillo donde apartas la plata para pagar la tarjeta de crédito?`)) return;
+                await cambiar(b, { es_tarjeta: true }, `"${b.nombre}" es ahora el bolsillo de la tarjeta.`);
+              }),
+            }, 'Es la tarjeta'))),
+        panel);
     })),
     zonaPeligro());
 }
 
+// ---------------------------------------------------------------------------
+// Conceptos
+// ---------------------------------------------------------------------------
+async function vistaConceptos() {
+  const [conceptos, bolsillos] = await Promise.all([api('/conceptos'), api('/bolsillos')]);
+  const opcionesBolsillo = bolsillos.filter((b) => b.activo).map((b) => ({ valor: b.id, texto: conEmoji(b.nombre, b.emoji) }));
+  const nombre = h('input', { required: true, maxlength: 40, placeholder: 'Ej: Peluquería' });
+  const emoji = h('input', { maxlength: 16, placeholder: '💇', class: 'input-emoji', 'aria-label': 'Emoji (opcional)' });
+  const bolsillo = h('select', { required: true, 'aria-label': 'Bolsillo' }, opcionesSelect(opcionesBolsillo, '', { vacio: 'Bolsillo…' }));
+  const agregar = h('button', { type: 'submit', class: 'boton boton-primario' }, 'Agregar');
+
+  const grupos = new Map();
+  for (const c of conceptos) {
+    const clave = conEmoji(c.bolsillo, c.bolsillo_emoji);
+    if (!grupos.has(clave)) grupos.set(clave, []);
+    grupos.get(clave).push(c);
+  }
+
+  const fila = (c) => {
+    const sel = h('select', { 'aria-label': `Bolsillo de ${c.nombre}` }, opcionesSelect(
+      bolsillos.filter((b) => b.activo || b.id === c.bolsillo_id).map((b) => ({ valor: b.id, texto: conEmoji(b.nombre, b.emoji) })), c.bolsillo_id));
+    sel.addEventListener('change', () => conCarga(sel, async () => {
+      await api(`/conceptos/${c.id}`, { metodo: 'PUT', datos: { bolsillo_id: Number(sel.value) } });
+      aviso(`"${c.nombre}" ahora va a otro bolsillo.`);
+      router();
+    }));
+    return h('div', { class: `item ${c.activo ? '' : 'inactivo'}` },
+      h('div', { class: 'item-principal' }, h('strong', {}, conEmoji(c.nombre, c.emoji)), c.activo ? null : h('small', {}, 'Oculto')),
+      h('div', { class: 'botones-item' },
+        sel,
+        h('button', {
+          type: 'button', class: 'boton boton-pequeno',
+          onclick: (e) => conCarga(e.currentTarget, async () => {
+            const n = prompt('Nuevo nombre del concepto:', c.nombre);
+            if (!n) return;
+            const em = prompt('Emoji (déjalo vacío para quitarlo):', c.emoji || '');
+            if (em === null) return;
+            await api(`/conceptos/${c.id}`, { metodo: 'PUT', datos: { nombre: n, emoji: em.trim() || null } });
+            router();
+          }),
+        }, 'Editar'),
+        h('button', {
+          type: 'button', class: 'boton boton-pequeno',
+          onclick: (e) => conCarga(e.currentTarget, async () => {
+            await api(`/conceptos/${c.id}`, { metodo: 'PUT', datos: { activo: !c.activo } });
+            router();
+          }),
+        }, c.activo ? 'Ocultar' : 'Mostrar'),
+        h('button', {
+          type: 'button', class: 'boton boton-pequeno boton-peligro',
+          onclick: (e) => conCarga(e.currentTarget, async () => {
+            if (!confirm(`¿Borrar "${c.nombre}"? Sus gastos no se borran: quedan "sin concepto".`)) return;
+            await api(`/conceptos/${c.id}`, { metodo: 'DELETE' });
+            router();
+          }),
+        }, 'Borrar')));
+  };
+
+  return h('div', {},
+    titulo('Conceptos'),
+    h('p', { class: 'sutil' }, 'Un concepto es "en qué gastaste" (Mercado, Luz, HBO…). Cada concepto va a un bolsillo: ',
+      'cuando anotas un gasto y eliges el concepto, el bolsillo se elige solo.'),
+    h('form', {
+      class: 'tarjeta',
+      onsubmit: (e) => {
+        e.preventDefault();
+        conCarga(agregar, async () => {
+          await api('/conceptos', { metodo: 'POST', datos: { nombre: nombre.value, emoji: emoji.value.trim() || null, bolsillo_id: Number(bolsillo.value) } });
+          aviso('Concepto agregado.');
+          router();
+        });
+      },
+    }, h('div', { class: 'fila-form' }, emoji, nombre, bolsillo, agregar)),
+    conceptos.length
+      ? [...grupos].map(([nombreGrupo, lista]) => h('section', {}, h('h2', {}, nombreGrupo), h('div', { class: 'lista tarjeta' }, lista.map(fila))))
+      : h('p', { class: 'vacio' }, 'Todavía no tienes conceptos.'));
+}
+
+// ---------------------------------------------------------------------------
+// Deudas: lo que debes (tarjeta, mamá) y lo que te deben (hermano, Andrés)
+// ---------------------------------------------------------------------------
+async function vistaDeudas() {
+  const deudas = await api('/deudas');
+  const debo = deudas.filter((d) => d.direccion === 'debo');
+  const meDeben = deudas.filter((d) => d.direccion === 'me_deben');
+  const suma = (lista) => lista.reduce((s, d) => s + Math.max(d.pendiente, 0), 0);
+
+  const nombre = h('input', { required: true, maxlength: 40, placeholder: 'Ej: Mamá, Hermano' });
+  const emoji = h('input', { maxlength: 16, placeholder: '👩', class: 'input-emoji', 'aria-label': 'Emoji (opcional)' });
+  const monto = campoPesos({ placeholder: '0' });
+  const radios = [['debo', 'Yo le debo'], ['me_deben', 'Me debe a mí']].map(([valor, texto], i) =>
+    h('input', { type: 'radio', name: 'direccion', value: valor, checked: i === 0, onchange: () => actualizar(), 'data-texto': texto }));
+  const conBolsillo = h('input', { type: 'checkbox', checked: true });
+  const cBolsillo = h('label', { class: 'casilla' }, conBolsillo, h('span', {}, 'Crear un bolsillo para ir apartando la plata'),
+    h('small', { class: 'ayuda' }, 'Así la plata para esta deuda queda en "Plata en bolsillo" y no la gastas sin querer.'));
+  const direccion = () => radios.find((r) => r.checked).value;
+  const actualizar = () => { cBolsillo.hidden = direccion() !== 'debo'; };
+  const crear = h('button', { type: 'submit', class: 'boton boton-primario' }, 'Crear');
+
+  const formulario = h('details', { class: 'tarjeta' },
+    h('summary', {}, '＋ Nueva deuda o persona que te debe'),
+    h('form', {
+      class: 'formulario',
+      onsubmit: (e) => {
+        e.preventDefault();
+        conCarga(crear, async () => {
+          const d = await api('/deudas', {
+            metodo: 'POST',
+            datos: {
+              nombre: nombre.value, emoji: emoji.value.trim() || null, direccion: direccion(),
+              monto_inicial: leerPesos(monto.value), bolsillo: direccion() === 'debo' && conBolsillo.checked ? 'nuevo' : null,
+            },
+          });
+          aviso('Creada.');
+          location.hash = `#/deuda/${d.id}`;
+        });
+      },
+    },
+    h('fieldset', { class: 'segmentado' }, h('legend', {}, '¿Quién debe?'),
+      radios.map((r) => h('label', {}, r, h('span', {}, r.dataset.texto)))),
+    h('div', { class: 'fila-form' }, emoji, nombre),
+    campo('¿Cuánto se debe hoy?', monto, 'Lo que se debía antes de empezar a usar la app. Puede ser 0 si apenas vas a prestar.'),
+    cBolsillo,
+    h('div', { class: 'acciones' }, crear)));
+  actualizar();
+
+  return h('div', {},
+    titulo('Deudas'),
+    h('div', { class: 'totales' },
+      h('div', {}, h('small', { class: 'sutil' }, 'Debo en total'), h('strong', { class: 'negativo' }, pesos(suma(debo)))),
+      h('div', {}, h('small', { class: 'sutil' }, 'Me deben en total'), h('strong', {}, pesos(suma(meDeben))))),
+    formulario,
+    h('h2', {}, 'Lo que debo'),
+    debo.length ? h('div', { class: 'lista tarjeta' }, debo.map((d) => itemDeuda(d))) : h('p', { class: 'sutil' }, 'No tienes deudas registradas.'),
+    h('h2', {}, 'Lo que me deben'),
+    meDeben.length ? h('div', { class: 'lista tarjeta' }, meDeben.map((d) => itemDeuda(d))) : h('p', { class: 'sutil' }, 'Nadie te debe (registrado).'));
+}
+
+async function vistaDeuda(params, id) {
+  const d = await api(`/deudas/${id}`);
+  const debo = d.direccion === 'debo';
+  const dato = (texto, valor, clase = '') => h('div', { class: 'fila-dato' }, h('span', {}, texto), h('strong', { class: clase }, pesos(valor)));
+  const nuevo = (tipo, texto, extra = '') => h('a', { href: `#/movimiento/nuevo?tipo=${tipo}&deuda=${d.id}${extra}`, class: 'boton' }, texto);
+
+  const editar = h('button', {
+    type: 'button', class: 'boton boton-pequeno',
+    onclick: (e) => conCarga(e.currentTarget, async () => {
+      const nombre = prompt('Nombre:', d.nombre);
+      if (nombre === null) return;
+      const inicial = prompt('¿Cuánto se debía al empezar? (solo números)', String(d.monto_inicial));
+      if (inicial === null) return;
+      await api(`/deudas/${d.id}`, { metodo: 'PUT', datos: { nombre: nombre || d.nombre, monto_inicial: leerPesos(inicial) } });
+      aviso('Guardado.');
+      router();
+    }),
+  }, 'Editar');
+
+  return h('div', {},
+    titulo(conEmoji(d.nombre, d.emoji)),
+    h('p', { class: 'sutil' }, d.es_tarjeta ? 'Tu tarjeta de crédito. Cada gasto con tarjeta sube la deuda; cada pago (abono) la baja.'
+      : debo ? 'Plata que tú debes.' : 'Plata que te deben a ti.'),
+    h('section', { class: 'tarjeta' },
+      h('div', { class: 'fila-dato grande' }, h('span', {}, debo ? 'Te falta pagar' : 'Te falta recibir'),
+        h('strong', { class: debo && d.pendiente > 0 ? 'negativo' : '' }, pesos(d.pendiente))),
+      d.total > 0 ? barraProgreso(d.pagado / d.total) : null,
+      dato(d.es_tarjeta ? 'Compras con tarjeta' : 'Deuda total', d.total),
+      d.es_tarjeta ? null : dato('Se debía al empezar', d.monto_inicial),
+      !debo && d.prestado ? dato('Préstamos', d.prestado) : null,
+      dato(debo ? 'Abonado' : 'Te han pagado', d.pagado),
+      !debo && d.compras ? dato('…en gastos que pagó por ti', d.compras) : null,
+      debo && d.apartado !== null ? dato(`Apartado en ${conEmoji(d.bolsillo, d.bolsillo_emoji)}`, d.apartado) : null,
+      debo && d.apartado !== null && d.pendiente > 0
+        ? h('p', { class: `estado ${d.apartado >= d.pendiente ? 'ok' : 'alerta'}` }, d.apartado >= d.pendiente
+          ? 'Ya tienes apartado lo suficiente para pagarla toda.'
+          : `Te faltan ${pesos(d.pendiente - d.apartado)} por apartar.`) : null),
+    h('div', { class: 'acciones' },
+      debo ? nuevo('abono', 'Abonar') : [
+        nuevo('prestamo', 'Le presté'), nuevo('devolucion', 'Me devolvió'), nuevo('gasto', 'Pagó un gasto mío', '&medio=deudor'),
+      ],
+      d.bolsillo_id ? h('a', { href: '#/transferencia/nueva', class: 'boton' }, 'Apartar plata') : null),
+    h('h2', {}, 'Movimientos'),
+    d.movimientos.length
+      ? h('div', { class: 'lista tarjeta' }, d.movimientos.map((m) => itemMovimiento(m)))
+      : h('p', { class: 'sutil' }, 'Todavía no hay movimientos.'),
+    d.es_tarjeta ? null : h('section', { class: 'tarjeta' }, h('h2', {}, 'Opciones'),
+      h('div', { class: 'acciones' },
+        editar,
+        h('button', {
+          type: 'button', class: 'boton boton-pequeno',
+          onclick: (e) => conCarga(e.currentTarget, async () => {
+            await api(`/deudas/${d.id}`, { metodo: 'PUT', datos: { activo: !d.activo } });
+            router();
+          }),
+        }, d.activo ? 'Ocultar' : 'Mostrar'),
+        h('button', {
+          type: 'button', class: 'boton boton-pequeno boton-peligro',
+          onclick: (e) => conCarga(e.currentTarget, async () => {
+            if (!confirm(`¿Borrar "${d.nombre}"? Solo se puede si no tiene movimientos.`)) return;
+            await api(`/deudas/${d.id}`, { metodo: 'DELETE' });
+            aviso('Borrada.');
+            location.hash = '#/deudas';
+          }),
+        }, 'Borrar'))));
+}
+
+// ---------------------------------------------------------------------------
+// Hogar (Parte 2)
+// ---------------------------------------------------------------------------
+const EXPLICACION_HOGAR = [
+  'Un hogar sirve para que las personas que viven juntas puedan VER las cuentas de las otras.',
+  'Nadie puede cambiar nada de otra persona: solo mirar.',
+  'Tú decides qué compartes: "solo el resumen" (saldos de los bolsillos y las tres cifras) o "todo" (también movimientos, quincenas y deudas).',
+  'Puedes salirte cuando quieras, y desde ese momento dejan de ver tus cuentas.',
+  'El administrador de la app no ve las finanzas de nadie.',
+];
+
+async function vistaHogar() {
+  const hogar = await api('/hogar');
+  const explicacion = h('section', { class: 'tarjeta bienvenida' }, h('h2', {}, '¿Qué es un hogar?'),
+    h('ul', {}, EXPLICACION_HOGAR.map((t) => h('li', {}, t))));
+
+  if (!hogar) {
+    const nombre = h('input', { required: true, maxlength: 40, placeholder: 'Ej: Casa Palomo' });
+    const codigo = h('input', { required: true, maxlength: 20, placeholder: 'HOGAR-XXXX-XXXX', autocomplete: 'off' });
+    const bCrear = h('button', { type: 'submit', class: 'boton boton-primario' }, 'Crear hogar');
+    const bUnirse = h('button', { type: 'submit', class: 'boton boton-primario' }, 'Unirme');
+    return h('div', {},
+      titulo('Hogar'),
+      explicacion,
+      h('form', {
+        class: 'tarjeta formulario',
+        onsubmit: (e) => {
+          e.preventDefault();
+          conCarga(bCrear, async () => { await api('/hogar', { metodo: 'POST', datos: { nombre: nombre.value } }); aviso('Hogar creado.'); router(); });
+        },
+      }, h('h2', {}, 'Crear un hogar'), campo('Nombre', nombre), h('div', { class: 'acciones' }, bCrear)),
+      h('form', {
+        class: 'tarjeta formulario',
+        onsubmit: (e) => {
+          e.preventDefault();
+          conCarga(bUnirse, async () => {
+            const r = await api('/hogar/unirse', { metodo: 'POST', datos: { codigo: codigo.value } });
+            aviso(`Te uniste a "${r.nombre}".`);
+            router();
+          });
+        },
+      }, h('h2', {}, 'Unirme a un hogar'), campo('Código que te dieron', codigo), h('div', { class: 'acciones' }, bUnirse)));
+  }
+
+  const comparto = h('select', {}, opcionesSelect([
+    { valor: 'resumen', texto: 'Solo el resumen (saldos y tres cifras)' },
+    { valor: 'todo', texto: 'Todo (también movimientos, quincenas y deudas)' },
+  ], hogar.comparte));
+  comparto.addEventListener('change', () => conCarga(comparto, async () => {
+    await api('/hogar/comparto', { metodo: 'PUT', datos: { comparte: comparto.value } });
+    aviso('Guardado.');
+    router();
+  }));
+
+  return h('div', {},
+    titulo(`🏡 ${hogar.nombre}`),
+    h('section', { class: 'tarjeta' },
+      h('h2', {}, 'Invitar a alguien'),
+      h('p', {}, 'Comparte este código. La otra persona entra en Más → Hogar → "Unirme".'),
+      h('p', { class: 'codigo' }, hogar.codigo),
+      h('div', { class: 'acciones' },
+        h('button', { type: 'button', class: 'boton boton-pequeno', onclick: () => navigator.clipboard?.writeText(hogar.codigo).then(() => aviso('Código copiado.')) }, 'Copiar'),
+        h('button', {
+          type: 'button', class: 'boton boton-pequeno',
+          onclick: (e) => conCarga(e.currentTarget, async () => {
+            if (!confirm('¿Cambiar el código? El anterior deja de servir (quienes ya están en el hogar siguen).')) return;
+            await api('/hogar/codigo', { metodo: 'POST' });
+            router();
+          }),
+        }, 'Cambiar código'))),
+    h('section', { class: 'tarjeta' }, h('h2', {}, 'Lo que yo comparto'), comparto),
+    h('h2', {}, 'Personas'),
+    h('div', { class: 'lista tarjeta' }, hogar.miembros.map((m) => h(m.soy_yo ? 'div' : 'a', { href: m.soy_yo ? null : `#/hogar/ver/${m.id}`, class: 'item' },
+      h('div', { class: 'item-principal' },
+        h('strong', {}, m.usuario, m.soy_yo ? ' (tú)' : ''),
+        h('small', {}, m.comparte === 'todo' ? 'Comparte todo' : 'Comparte solo el resumen')),
+      m.soy_yo ? null : h('span', { class: 'sutil' }, 'Ver ›')))),
+    explicacion,
+    h('button', {
+      type: 'button', class: 'boton boton-peligro boton-ancho',
+      onclick: (e) => conCarga(e.currentTarget, async () => {
+        if (!confirm(`¿Salir de "${hogar.nombre}"? Dejarán de ver tus cuentas y tú las de ellos.`)) return;
+        await api('/hogar/salir', { metodo: 'POST' });
+        aviso('Saliste del hogar.');
+        router();
+      }),
+    }, 'Salir del hogar'));
+}
+
+/** Las cuentas de otra persona del hogar, solo para mirar. */
+async function vistaVerHogar(params, id) {
+  const hogar = await api('/hogar');
+  const persona = hogar?.miembros.find((m) => String(m.id) === id);
+  if (!persona) throw new Error('Esa persona no está en tu hogar.');
+  const mes = params.get('mes') || mesActual();
+  const d = await api(`/inicio?de=${id}`);
+  const movs = d.solo_resumen ? null : await api(`/movimientos?de=${id}&mes=${mes}`);
+  return h('div', {},
+    titulo(`Cuentas de ${persona.usuario}`),
+    h('p', { class: 'estado ok' }, '👀 Solo puedes mirar: no puedes cambiar nada de otra persona.'),
+    bloqueCifras(d.cifras, { cuadrar: false }),
+    d.tarjeta ? tarjetaCredito(d.tarjeta) : null,
+    h('h2', {}, 'Bolsillos'),
+    h('div', { class: 'grilla-bolsillos' }, d.bolsillos.map((b) => fichaBolsillo(b))),
+    d.solo_resumen ? h('p', { class: 'sutil' }, `${persona.usuario} comparte solo su resumen.`) : [
+      d.deudas.length ? [h('h2', {}, 'Deudas'), h('div', { class: 'lista tarjeta' }, d.deudas.map((x) => itemDeuda(x, { soloLectura: true })))] : null,
+      h('h2', {}, 'Movimientos'),
+      selectorMes(mes, (nuevo) => { location.hash = `#/hogar/ver/${id}?mes=${nuevo}`; }),
+      movs.length
+        ? h('div', { class: 'lista tarjeta' }, movs.map((m) => itemMovimiento(m, { soloLectura: true })))
+        : h('p', { class: 'vacio' }, 'No hay movimientos este mes.'),
+    ]);
+}
+
+// ---------------------------------------------------------------------------
+// Resumen del mes
+// ---------------------------------------------------------------------------
 async function vistaResumen(params) {
   const mes = params.get('mes') || mesActual();
   const r = await api(`/resumen?mes=${mes}`);
-  const maxMedio = Math.max(1, ...r.por_medio.map((m) => m.total));
 
-  const barra = (valor) => {
-    const relleno = h('span', { class: 'relleno' });
-    relleno.style.width = `${(valor / maxMedio) * 100}%`;
-    return h('span', { class: 'barra' }, relleno);
+  const barras = (lista, etiqueta) => {
+    const max = Math.max(1, ...lista.map((x) => x.total));
+    return h('div', { class: 'tarjeta barras' }, lista.map((x) => h('div', { class: 'fila-barra' },
+      h('span', {}, etiqueta(x)), barraProgreso(x.total / max), h('strong', {}, pesos(x.total)))));
   };
 
   return h('div', {},
@@ -877,31 +1481,34 @@ async function vistaResumen(params) {
       h('div', {}, h('small', { class: 'sutil' }, 'Sueldo recibido'), h('strong', {}, pesos(r.sueldo))),
       h('div', {}, h('small', { class: 'sutil' }, 'Gastos'), h('strong', {}, pesos(r.total_gastos))),
       h('div', {}, h('small', { class: 'sutil' }, 'Ingresos extra'), h('strong', {}, pesos(r.total_ingresos))),
-      h('div', {}, h('small', { class: 'sutil' }, 'Pagos a la tarjeta'), h('strong', {}, pesos(r.total_pagos_tarjeta)))),
+      h('div', {}, h('small', { class: 'sutil' }, 'Abonos a deudas'), h('strong', {}, pesos(r.total_abonos))),
+      r.total_prestamos ? h('div', {}, h('small', { class: 'sutil' }, 'Préstamos'), h('strong', {}, pesos(r.total_prestamos))) : null,
+      r.total_devoluciones ? h('div', {}, h('small', { class: 'sutil' }, 'Me devolvieron'), h('strong', {}, pesos(r.total_devoluciones))) : null),
+
+    h('h2', {}, 'Al cierre del mes'),
+    bloqueCifras(r.cifras, { cuadrar: false }),
+
+    h('h2', {}, 'Gastos por concepto'),
+    r.por_concepto.length ? barras(r.por_concepto, (x) => conEmoji(x.concepto, x.emoji)) : h('p', { class: 'vacio' }, 'Sin gastos este mes.'),
 
     h('h2', {}, 'Por bolsillo'),
     h('div', { class: 'tabla-contenedor tarjeta' },
       h('table', { class: 'tabla' },
         h('thead', {}, h('tr', {},
-          h('th', {}, 'Bolsillo'), h('th', {}, 'Repartido'), h('th', {}, 'Gastado'),
+          h('th', {}, 'Bolsillo'), h('th', {}, 'Entró'), h('th', {}, 'Salió'),
           h('th', {}, 'Transf. +/−'), h('th', {}, 'Saldo al cierre'))),
         h('tbody', {}, r.bolsillos.map((b) => h('tr', {},
           h('td', {}, conEmoji(b.nombre, b.emoji)),
-          h('td', {}, pesos(b.repartido + b.ingresos)),
-          h('td', {}, pesos(b.gastos + b.pagos_tarjeta)),
+          h('td', {}, pesos(b.repartido + b.entradas + b.tarjeta_entra)),
+          h('td', {}, pesos(b.gastos + b.pagos)),
           h('td', { class: b.transf_entra - b.transf_sale < 0 ? 'negativo' : '' }, pesos(b.transf_entra - b.transf_sale)),
           h('td', { class: b.saldo_fin < 0 ? 'negativo' : '' }, h('strong', {}, pesos(b.saldo_fin)))))))),
 
     h('h2', {}, 'Gastos por medio de pago'),
-    r.por_medio.length
-      ? h('div', { class: 'tarjeta barras' }, r.por_medio.map((m) => h('div', { class: 'fila-barra' },
-        h('span', {}, m.medio), barra(m.total), h('strong', {}, pesos(m.total)))))
-      : h('p', { class: 'vacio' }, 'Sin gastos este mes.'),
+    r.por_medio.length ? barras(r.por_medio, (x) => x.medio) : h('p', { class: 'vacio' }, 'Sin gastos este mes.'),
 
-    h('h2', {}, 'Tarjeta al cierre del mes'),
-    h('div', { class: 'tarjeta' },
-      h('div', { class: 'fila-dato' }, h('span', {}, 'Deuda'), h('strong', {}, pesos(r.tarjeta.deuda))),
-      h('div', { class: 'fila-dato' }, h('span', {}, 'Apartado en bolsillo Tarjeta'), h('strong', {}, pesos(r.tarjeta.apartado)))));
+    r.tarjeta ? [h('h2', {}, 'Tarjeta al cierre del mes'), tarjetaCredito(r.tarjeta)] : null,
+    r.deudas.length ? [h('h2', {}, 'Deudas al cierre del mes'), h('div', { class: 'lista tarjeta' }, r.deudas.map((d) => itemDeuda(d)))] : null);
 }
 
 /** Bloque "Zona de peligro" con el botón para borrar todos los datos. */
@@ -925,19 +1532,21 @@ function zonaPeligro() {
 
 async function vistaMas() {
   const enlaces = [
-    ['#/resumen', 'Resumen del mes'],
-    ['#/transferencia/nueva', 'Transferir entre bolsillos'],
+    ['#/resumen', '📊 Resumen del mes'],
+    ['#/deudas', '🤝 Deudas'],
+    ['#/transferencia/nueva', '↔️ Transferir entre bolsillos'],
     ['#/transferencias', 'Ver transferencias'],
-    ['#/bolsillos', 'Bolsillos'],
-    ['#/movimiento/nuevo?tipo=pago_tarjeta', 'Pagar la tarjeta'],
-    ['#/cuenta', 'Mi cuenta e invitaciones'],
+    ['#/bolsillos', '👛 Bolsillos'],
+    ['#/conceptos', '🏷️ Conceptos'],
+    ['#/hogar', '🏡 Hogar'],
+    ['#/personalizar', '🎨 Personalizar'],
+    ['#/cuenta', '👤 Mi cuenta e invitaciones'],
     ...(yo?.es_admin ? [['#/admin', '🛡️ Admin']] : []),
   ];
   return h('div', {},
     titulo('Más'),
     h('div', { class: 'lista tarjeta' }, enlaces.map(([href, texto]) => h('a', { href, class: 'item' }, h('strong', {}, texto), h('span', { class: 'sutil' }, '›')))),
-    h('button', { type: 'button', class: 'boton boton-ancho', onclick: salir }, 'Cerrar sesión'),
-    zonaPeligro());
+    h('button', { type: 'button', class: 'boton boton-ancho', onclick: salir }, 'Cerrar sesión'));
 }
 
 async function salir() {
@@ -968,6 +1577,12 @@ const RUTAS = [
   [/^\/transferencia\/nueva$/, vistaNuevaTransferencia, 'transferencias'],
   [/^\/bolsillos$/, vistaBolsillos, 'bolsillos'],
   [/^\/resumen$/, vistaResumen, 'resumen'],
+  [/^\/deudas$/, vistaDeudas, 'deudas'],
+  [/^\/deuda\/(\d+)$/, vistaDeuda, 'deudas'],
+  [/^\/conceptos$/, vistaConceptos, 'mas'],
+  [/^\/hogar$/, vistaHogar, 'mas'],
+  [/^\/hogar\/ver\/(\d+)$/, vistaVerHogar, 'mas'],
+  [/^\/personalizar$/, vistaPersonalizar, 'mas'],
   [/^\/mas$/, vistaMas, 'mas'],
 ];
 

@@ -12,24 +12,51 @@ import pg from 'pg';
 import { PGlite } from '@electric-sql/pglite';
 
 // Bolsillos sugeridos: un usuario nuevo empieza vacío y puede crearlos con un botón.
+//  - tipo 'normal': plata para gastos (cuenta en "Plata disponible")
+//  - tipo 'deuda':  plata apartada que no puedes gastar porque la debes (cuenta en "Plata en bolsillo")
+//  - se_entrega:    lo que se reparte sale del banco de una vez (Nequi, Transporte)
 export const BOLSILLOS_SUGERIDOS = [
-  { nombre: 'Apartamento', emoji: '🏠', es_tarjeta: false },
-  { nombre: 'Mamá', emoji: '👩', es_tarjeta: false },
-  { nombre: 'Transporte', emoji: '🚌', es_tarjeta: false },
-  { nombre: 'Gastos fijos', emoji: '📅', es_tarjeta: false },
-  { nombre: 'Nequi/Efectivo', emoji: '💵', es_tarjeta: false },
-  { nombre: 'Emergencia', emoji: '🚨', es_tarjeta: false },
-  { nombre: 'Únicos', emoji: '🛍️', es_tarjeta: false },
-  { nombre: 'Tarjeta', emoji: '💳', es_tarjeta: true },
+  { nombre: 'Apartamento', emoji: '🏠' },
+  { nombre: 'Mamá', emoji: '👩' },
+  { nombre: 'Transporte', emoji: '🚌', se_entrega: true },
+  { nombre: 'Gastos fijos', emoji: '📅' },
+  { nombre: 'Nequi', emoji: '💵', se_entrega: true },
+  { nombre: 'Emergencia', emoji: '🚨' },
+  { nombre: 'Únicos', emoji: '🛍️' },
+  { nombre: 'Caja', emoji: '🗃️' },
+  { nombre: 'Tarjeta de crédito', emoji: '💳', tipo: 'deuda', es_tarjeta: true },
 ];
 
-export const MEDIOS = ['Tarjeta', 'Efectivo', 'Nequi', 'Nu', 'Débito'];
+// Conceptos sugeridos: al anotar un gasto eliges el concepto y la app sabe de qué bolsillo sale.
+export const CONCEPTOS_SUGERIDOS = {
+  Apartamento: [['Mercado', '🛒'], ['D1', '🏪'], ['Feria', '🧺'], ['Carnes', '🥩'], ['Luz', '💡'], ['Agua', '💧'],
+    ['Gas', '🔥'], ['Internet', '📶'], ['Arriendo', '🏠'], ['Aseo del hogar', '🧽'], ['Gatos', '🐱']],
+  'Gastos fijos': [['Natación', '🏊'], ['Práctica libre', '🤽'], ['HBO', '📺'], ['Mi celular', '📱'], ['Celular mamá', '☎️'],
+    ['Proton', '🔒'], ['Gym', '🏋️'], ['Bicicleta', '🚲'], ['Otros', '➕']],
+  Transporte: [['Transporte', '🚌']],
+  'Únicos': [['Ropa', '👕'], ['Regalos', '🎁'], ['Reparaciones', '🔧'], ['Tecnología', '💻']],
+  Emergencia: [['Salud / farmacia', '💊'], ['Médico', '🏥'], ['Imprevistos', '⚠️']],
+};
+
+// Medios de pago:
+//  - Débito / Efectivo:  la plata sale del bolsillo y del banco
+//  - Tarjeta de crédito: la plata pasa del bolsillo al bolsillo de la tarjeta y sube la deuda de la tarjeta
+//  - Lo pagó alguien que me debe: el gasto se anota, pero no sale plata del banco; baja lo que esa persona te debe
+export const MEDIO_DEBITO = 'Débito / Efectivo';
+export const MEDIO_TARJETA = 'Tarjeta de crédito';
+export const MEDIO_DEUDOR = 'Lo pagó alguien que me debe';
+export const MEDIOS = [MEDIO_DEBITO, MEDIO_TARJETA, MEDIO_DEUDOR];
 
 // Tipos de movimiento:
-//  - gasto:        sale plata del bolsillo (si el medio es Tarjeta, también sube la deuda)
-//  - ingreso:      entra plata extra al bolsillo (fuera del sueldo)
-//  - pago_tarjeta: sale plata del bolsillo Tarjeta y baja la deuda de la tarjeta
-export const TIPOS = ['gasto', 'ingreso', 'pago_tarjeta'];
+//  - gasto:      sale plata de un bolsillo (según el medio de pago)
+//  - ingreso:    entra plata extra a un bolsillo (fuera del sueldo)
+//  - abono:      pagas una deuda que tienes (la tarjeta o, por ejemplo, a tu mamá): sale del bolsillo y baja la deuda
+//  - prestamo:   le prestas plata a alguien: sale del bolsillo y sube lo que te debe
+//  - devolucion: alguien te devuelve plata: entra al bolsillo y baja lo que te debe
+export const TIPOS = ['gasto', 'ingreso', 'abono', 'prestamo', 'devolucion'];
+
+// Fondos de la galería (archivos en public/fondos/)
+export const FONDOS_GALERIA = ['atardecer', 'oceano', 'bosque', 'lavanda', 'durazno', 'noche', 'puntos', 'ondas'];
 
 // ---------------------------------------------------------------------------
 // MIGRACIONES: cada cambio a la estructura de la base de datos es una "versión".
@@ -159,6 +186,123 @@ const MIGRACIONES = [
       ALTER TABLE transferencias ENABLE ROW LEVEL SECURITY;
     `,
   },
+  {
+    version: 2,
+    nombre: 'Deudas, conceptos, hogares y personalización',
+    sql: `
+      -- Bolsillos: tipo (normal o deuda), si se entrega al repartir, color y fondo
+      ALTER TABLE bolsillos
+        ADD COLUMN tipo TEXT NOT NULL DEFAULT 'normal' CHECK (tipo IN ('normal', 'deuda')),
+        ADD COLUMN se_entrega BOOLEAN NOT NULL DEFAULT false,
+        ADD COLUMN color TEXT,
+        ADD COLUMN fondo TEXT;
+      UPDATE bolsillos SET tipo = 'deuda' WHERE es_tarjeta;
+      -- Nombres acordados
+      UPDATE bolsillos b SET nombre = 'Tarjeta de crédito' WHERE nombre = 'Tarjeta'
+        AND NOT EXISTS (SELECT 1 FROM bolsillos o WHERE o.usuario_id = b.usuario_id AND o.nombre = 'Tarjeta de crédito');
+      UPDATE bolsillos b SET nombre = 'Nequi' WHERE nombre = 'Nequi/Efectivo'
+        AND NOT EXISTS (SELECT 1 FROM bolsillos o WHERE o.usuario_id = b.usuario_id AND o.nombre = 'Nequi');
+      UPDATE bolsillos SET se_entrega = true WHERE nombre IN ('Nequi', 'Transporte');
+
+      -- Personalización de cada usuario
+      ALTER TABLE usuarios
+        ADD COLUMN color_principal TEXT,
+        ADD COLUMN color_botones TEXT,
+        ADD COLUMN fondo TEXT;
+
+      -- Deudas: lo que debes (la tarjeta, a tu mamá) y lo que te deben (Andrés, tu hermano)
+      CREATE TABLE deudas (
+        id            INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        usuario_id    INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+        nombre        TEXT NOT NULL,
+        emoji         TEXT,
+        direccion     TEXT NOT NULL CHECK (direccion IN ('debo', 'me_deben')),
+        es_tarjeta    BOOLEAN NOT NULL DEFAULT false,
+        monto_inicial BIGINT NOT NULL DEFAULT 0 CHECK (monto_inicial >= 0),
+        bolsillo_id   INTEGER REFERENCES bolsillos(id) ON DELETE SET NULL,  -- donde apartas la plata
+        activo        BOOLEAN NOT NULL DEFAULT true,
+        creado        TIMESTAMPTZ NOT NULL DEFAULT now(),
+        CONSTRAINT deudas_nombre_unico UNIQUE (usuario_id, nombre)
+      );
+      CREATE UNIQUE INDEX deudas_una_tarjeta ON deudas (usuario_id) WHERE es_tarjeta;
+      INSERT INTO deudas (usuario_id, nombre, emoji, direccion, es_tarjeta, bolsillo_id)
+        SELECT usuario_id, 'Tarjeta de crédito', '💳', 'debo', true, id FROM bolsillos WHERE es_tarjeta;
+
+      -- Conceptos: "Mercado" sale de Apartamento, "HBO" de Gastos fijos...
+      CREATE TABLE conceptos (
+        id          INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        usuario_id  INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+        nombre      TEXT NOT NULL,
+        emoji       TEXT,
+        bolsillo_id INTEGER NOT NULL REFERENCES bolsillos(id) ON DELETE CASCADE,
+        orden       INTEGER NOT NULL DEFAULT 0,
+        activo      BOOLEAN NOT NULL DEFAULT true,
+        CONSTRAINT conceptos_nombre_unico UNIQUE (usuario_id, nombre)
+      );
+
+      -- Movimientos: concepto, deuda y los tipos nuevos
+      ALTER TABLE movimientos
+        ADD COLUMN concepto_id INTEGER REFERENCES conceptos(id) ON DELETE SET NULL,
+        ADD COLUMN deuda_id INTEGER REFERENCES deudas(id) ON DELETE RESTRICT;
+      ALTER TABLE movimientos DROP CONSTRAINT movimientos_tipo_check;
+      UPDATE movimientos SET medio = CASE WHEN medio = 'Tarjeta' THEN 'Tarjeta de crédito' ELSE 'Débito / Efectivo' END;
+      UPDATE movimientos m SET tipo = 'abono', medio = 'Débito / Efectivo', deuda_id = d.id
+        FROM deudas d WHERE m.tipo = 'pago_tarjeta' AND d.usuario_id = m.usuario_id AND d.es_tarjeta;
+      UPDATE movimientos SET tipo = 'gasto' WHERE tipo = 'pago_tarjeta';
+      ALTER TABLE movimientos ADD CONSTRAINT movimientos_tipo_check
+        CHECK (tipo IN ('gasto', 'ingreso', 'abono', 'prestamo', 'devolucion'));
+
+      -- Hogares: ver (sin editar) las cuentas de las personas con quienes vives
+      CREATE TABLE hogares (
+        id         INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        nombre     TEXT NOT NULL,
+        codigo     TEXT NOT NULL UNIQUE,
+        creado_por INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
+        creado     TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+      CREATE TABLE hogar_miembros (
+        usuario_id INTEGER PRIMARY KEY REFERENCES usuarios(id) ON DELETE CASCADE,  -- un hogar por persona
+        hogar_id   INTEGER NOT NULL REFERENCES hogares(id) ON DELETE CASCADE,
+        comparte   TEXT NOT NULL DEFAULT 'resumen' CHECK (comparte IN ('todo', 'resumen')),
+        unido      TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+
+      -- Imágenes subidas (fondos). Se guardan achicadas, dentro de la base de datos.
+      CREATE TABLE imagenes (
+        id         INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+        tipo       TEXT NOT NULL,
+        datos      BYTEA NOT NULL,
+        creado     TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+
+      CREATE INDEX idx_deudas_usuario ON deudas (usuario_id);
+      CREATE INDEX idx_deudas_bolsillo ON deudas (bolsillo_id);
+      CREATE INDEX idx_conceptos_usuario ON conceptos (usuario_id);
+      CREATE INDEX idx_conceptos_bolsillo ON conceptos (bolsillo_id);
+      CREATE INDEX idx_mov_concepto ON movimientos (concepto_id);
+      CREATE INDEX idx_mov_deuda ON movimientos (deuda_id);
+      CREATE INDEX idx_hogares_creado_por ON hogares (creado_por);
+      CREATE INDEX idx_miembros_hogar ON hogar_miembros (hogar_id);
+      CREATE INDEX idx_imagenes_usuario ON imagenes (usuario_id);
+
+      ALTER TABLE deudas ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE conceptos ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE hogares ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE hogar_miembros ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE imagenes ENABLE ROW LEVEL SECURITY;
+    `,
+    // Después del SQL: a quien ya tenía bolsillos le agrega la Caja y los conceptos sugeridos
+    async datos(tx) {
+      const usuarios = await tx.query('SELECT DISTINCT usuario_id AS id FROM bolsillos');
+      for (const { id } of usuarios) {
+        await tx.run(`INSERT INTO bolsillos (usuario_id, nombre, emoji, orden)
+          SELECT $1, 'Caja', '🗃️', COALESCE(MAX(orden), 0) + 1 FROM bolsillos WHERE usuario_id = $1
+          ON CONFLICT ON CONSTRAINT bolsillos_nombre_unico DO NOTHING`, [id]);
+        await crearConceptosSugeridos(tx, id);
+      }
+    },
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -242,6 +386,7 @@ async function migrar(db) {
     if (hechas.has(m.version)) continue;
     await db.transaccion(async (tx) => {
       await tx.exec(m.sql);
+      if (m.datos) await m.datos(tx);
       await tx.run('INSERT INTO migraciones (version, nombre) VALUES ($1, $2)', [m.version, m.nombre]);
     });
     console.log(`Migración ${m.version} aplicada: ${m.nombre}`);
@@ -259,18 +404,52 @@ export async function abrirDB({ url = process.env.DATABASE_URL, carpeta = proces
   return db;
 }
 
-/** Crea los bolsillos sugeridos para un usuario que todavía no tiene ninguno. */
+/**
+ * Crea los bolsillos sugeridos (y sus conceptos y la deuda de la tarjeta)
+ * para un usuario que todavía no tiene ningún bolsillo.
+ */
 export async function crearBolsillosSugeridos(db, usuarioId) {
   const { n } = await db.one('SELECT COUNT(*) AS n FROM bolsillos WHERE usuario_id = $1', [usuarioId]);
   if (n > 0) return false;
   await db.transaccion(async (tx) => {
     let orden = 1;
     for (const b of BOLSILLOS_SUGERIDOS) {
-      await tx.run(
-        'INSERT INTO bolsillos (usuario_id, nombre, emoji, orden, es_tarjeta) VALUES ($1, $2, $3, $4, $5)',
-        [usuarioId, b.nombre, b.emoji, orden++, b.es_tarjeta],
-      );
+      const { id } = await tx.one(`
+        INSERT INTO bolsillos (usuario_id, nombre, emoji, orden, tipo, se_entrega, es_tarjeta)
+        VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+      [usuarioId, b.nombre, b.emoji, orden++, b.tipo || 'normal', Boolean(b.se_entrega), Boolean(b.es_tarjeta)]);
+      if (b.es_tarjeta) await asegurarDeudaTarjeta(tx, usuarioId, id);
     }
+    await crearConceptosSugeridos(tx, usuarioId);
   });
   return true;
+}
+
+/** Agrega los conceptos sugeridos de los bolsillos que existan (si el usuario no tiene conceptos). */
+export async function crearConceptosSugeridos(db, usuarioId) {
+  const { n } = await db.one('SELECT COUNT(*) AS n FROM conceptos WHERE usuario_id = $1', [usuarioId]);
+  if (n > 0) return;
+  const bolsillos = await db.query('SELECT id, nombre FROM bolsillos WHERE usuario_id = $1', [usuarioId]);
+  let orden = 1;
+  for (const b of bolsillos) {
+    for (const [nombre, emoji] of CONCEPTOS_SUGERIDOS[b.nombre] || []) {
+      await db.run(`INSERT INTO conceptos (usuario_id, nombre, emoji, bolsillo_id, orden) VALUES ($1, $2, $3, $4, $5)
+        ON CONFLICT ON CONSTRAINT conceptos_nombre_unico DO NOTHING`, [usuarioId, nombre, emoji, b.id, orden++]);
+    }
+  }
+}
+
+/** La tarjeta de crédito es una deuda: se crea (o se conecta) con su bolsillo. */
+export async function asegurarDeudaTarjeta(db, usuarioId, bolsilloId) {
+  const d = await db.one('SELECT id FROM deudas WHERE usuario_id = $1 AND es_tarjeta', [usuarioId]);
+  if (d) {
+    await db.run('UPDATE deudas SET bolsillo_id = $1, activo = true WHERE id = $2', [bolsilloId, d.id]);
+    return d.id;
+  }
+  const nueva = await db.one(`
+    INSERT INTO deudas (usuario_id, nombre, emoji, direccion, es_tarjeta, bolsillo_id)
+    VALUES ($1, 'Tarjeta de crédito', '💳', 'debo', true, $2)
+    ON CONFLICT ON CONSTRAINT deudas_nombre_unico DO UPDATE SET es_tarjeta = true, bolsillo_id = $2
+    RETURNING id`, [usuarioId, bolsilloId]);
+  return nueva.id;
 }

@@ -5,11 +5,18 @@
 //
 // REGLA DE SEGURIDAD: cada consulta lleva "usuario_id = <quien inició sesión>".
 // Así nadie puede ver ni tocar los datos de otra persona, aunque adivine un id.
+// La única excepción son las rutas de LECTURA con ?de=<id>, que solo funcionan
+// si esa persona está en tu hogar y te comparte sus datos (ver hogares.js).
 import express from 'express';
 import { fileURLToPath } from 'node:url';
-import { MEDIOS, TIPOS, crearBolsillosSugeridos } from './db.js';
+import {
+  MEDIOS, TIPOS, MEDIO_DEBITO, MEDIO_TARJETA, MEDIO_DEUDOR, FONDOS_GALERIA,
+  crearBolsillosSugeridos, asegurarDeudaTarjeta,
+} from './db.js';
 import { rutasPublicas, rutasCuenta, rutasAdmin, requiereSesion } from './auth.js';
-import { saldosBolsillos, estadoTarjeta, resumenMes, rangoMes } from './calculos.js';
+import { saldosBolsillos, estadoDeudas, estadoTarjeta, tresCifras, resumenMes, rangoMes } from './calculos.js';
+import { rutasHogar, quienLeo } from './hogares.js';
+import { rutasPersonalizar, validarFondo, RUTA_SUBIR_IMAGEN } from './personalizar.js';
 import * as v from './validar.js';
 
 const CARPETA_PUBLICA = fileURLToPath(new URL('../public', import.meta.url));
@@ -18,7 +25,10 @@ export function crearApp(db) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1); // en la nube hay un proxy delante (para req.secure y req.ip)
-  app.use(express.json({ limit: '100kb' }));
+
+  // Los datos llegan en JSON (máximo 100 KB), salvo al subir una imagen, que tiene su propio límite
+  const json = express.json({ limit: '100kb' });
+  app.use((req, res, next) => (req.path === RUTA_SUBIR_IMAGEN && req.method === 'POST' ? next() : json(req, res, next)));
 
   // Encabezados de seguridad básicos
   app.use((req, res, next) => {
@@ -26,13 +36,13 @@ export function crearApp(db) {
       'X-Content-Type-Options': 'nosniff',
       'X-Frame-Options': 'DENY',
       'Referrer-Policy': 'same-origin',
-      'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'",
+      'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; frame-ancestors 'none'",
     });
     if (req.secure) res.set('Strict-Transport-Security', 'max-age=31536000');
     next();
   });
 
-  // Archivos de las pantallas (HTML, CSS, JS)
+  // Archivos de las pantallas (HTML, CSS, JS, fondos de la galería)
   app.use(express.static(CARPETA_PUBLICA));
 
   // ---------- Rutas públicas: login, registro, recuperar ----------
@@ -42,38 +52,50 @@ export function crearApp(db) {
   app.use('/api', requiereSesion(db));
   rutasCuenta(app, db);
   rutasAdmin(app, db);
+  rutasHogar(app, db);
+  rutasPersonalizar(app, db);
 
-  app.get('/api/opciones', (req, res) => res.json({ medios: MEDIOS, tipos: TIPOS }));
+  app.get('/api/opciones', (req, res) => res.json({ medios: MEDIOS, tipos: TIPOS, fondos: FONDOS_GALERIA }));
+
+  // ---------- Ayudas: revisan que lo que llega sea TUYO ----------
+  const propio = (tabla, nombre) => async (req, valorId) => {
+    const fila = await db.one(`SELECT * FROM ${tabla} WHERE id = $1 AND usuario_id = $2`, [v.id(valorId, nombre), req.usuario.id]);
+    if (!fila) throw new v.ErrorValidacion(`${nombre} no existe.`);
+    return fila;
+  };
+  const bolsilloPropio = propio('bolsillos', 'Ese bolsillo');
+  const conceptoPropio = propio('conceptos', 'Ese concepto');
+  const deudaPropia = propio('deudas', 'Esa deuda');
 
   // ---------- Inicio ----------
   app.get('/api/inicio', async (req, res) => {
-    const uid = req.usuario.id;
+    const lector = await quienLeo(db, req, 'resumen');
+    const uid = lector.uid;
     const todos = await saldosBolsillos(db, uid);
     const bolsillos = todos.filter((b) => b.activo || b.saldo !== 0);
+    const cifras = tresCifras(todos);
+    if (!lector.propio && lector.comparte === 'resumen') {
+      return res.json({ solo_resumen: true, bolsillos, cifras });
+    }
+    const deudas = await estadoDeudas(db, uid, undefined, todos);
     const ultimaQuincena = await db.one('SELECT * FROM quincenas WHERE usuario_id = $1 ORDER BY fecha DESC LIMIT 1', [uid]);
-    const ultimos = await db.query(`
-      SELECT m.*, b.nombre AS bolsillo, b.emoji AS bolsillo_emoji
-      FROM movimientos m JOIN bolsillos b ON b.id = m.bolsillo_id
-      WHERE m.usuario_id = $1 ORDER BY m.fecha DESC, m.id DESC LIMIT 5`, [uid]);
+    const ultimos = await db.query(`${SELECT_MOV} WHERE m.usuario_id = $1 ORDER BY m.fecha DESC, m.id DESC LIMIT 5`, [uid]);
     res.json({
       sin_bolsillos: todos.length === 0,
       bolsillos,
-      total: bolsillos.reduce((s, b) => s + b.saldo, 0),
-      tarjeta: await estadoTarjeta(db, uid),
+      cifras,
+      tarjeta: estadoTarjeta(deudas),
+      deudas: deudas.filter((d) => d.activo && !d.es_tarjeta),
       ultima_quincena: ultimaQuincena,
       ultimos_movimientos: ultimos,
     });
   });
 
   // ---------- Bolsillos ----------
-  /** Devuelve el bolsillo si existe Y es del usuario; si no, error. */
-  const bolsilloPropio = async (req, bid) => {
-    const b = await db.one('SELECT * FROM bolsillos WHERE id = $1 AND usuario_id = $2', [v.id(bid, 'bolsillo'), req.usuario.id]);
-    if (!b) throw new v.ErrorValidacion('Ese bolsillo no existe.');
-    return b;
-  };
-
-  app.get('/api/bolsillos', async (req, res) => res.json(await saldosBolsillos(db, req.usuario.id)));
+  app.get('/api/bolsillos', async (req, res) => {
+    const lector = await quienLeo(db, req, 'resumen');
+    res.json(await saldosBolsillos(db, lector.uid));
+  });
 
   // Crea los bolsillos sugeridos (solo si el usuario no tiene ninguno)
   app.post('/api/bolsillos/sugeridos', async (req, res) => {
@@ -82,33 +104,57 @@ export function crearApp(db) {
     res.status(201).json(await saldosBolsillos(db, req.usuario.id));
   });
 
+  /** Lee los campos de un bolsillo; los que no llegan se toman de "actual". */
+  async function leerBolsillo(req, actual = {}) {
+    const b = req.body || {};
+    const tiene = (k) => b[k] !== undefined;
+    const esTarjeta = tiene('es_tarjeta') ? Boolean(b.es_tarjeta) : Boolean(actual.es_tarjeta);
+    return {
+      nombre: tiene('nombre') || !actual.id ? v.texto(b.nombre, 'el nombre', { max: 40, requerido: true }) : actual.nombre,
+      emoji: tiene('emoji') ? v.emoji(b.emoji) : actual.emoji ?? null,
+      activo: tiene('activo') ? Boolean(b.activo) : actual.activo ?? true,
+      es_tarjeta: esTarjeta,
+      // La tarjeta siempre es un bolsillo de deuda
+      tipo: esTarjeta ? 'deuda' : tiene('tipo') ? v.unoDe(b.tipo, ['normal', 'deuda'], 'El tipo') : actual.tipo || 'normal',
+      se_entrega: tiene('se_entrega') ? Boolean(b.se_entrega) : Boolean(actual.se_entrega),
+      color: tiene('color') ? v.color(b.color) : actual.color ?? null,
+      fondo: tiene('fondo') ? await validarFondo(db, req.usuario.id, b.fondo) : actual.fondo ?? null,
+    };
+  }
+
   app.post('/api/bolsillos', async (req, res) => {
     const uid = req.usuario.id;
-    const nombre = v.texto(req.body.nombre, 'el nombre', { max: 40, requerido: true });
-    const emoji = v.emoji(req.body.emoji);
-    const esTarjeta = Boolean(req.body.es_tarjeta);
+    const b = await leerBolsillo(req);
     const nuevo = await db.transaccion(async (tx) => {
-      if (esTarjeta) await tx.run('UPDATE bolsillos SET es_tarjeta = false WHERE usuario_id = $1', [uid]);
+      if (b.es_tarjeta) await tx.run('UPDATE bolsillos SET es_tarjeta = false WHERE usuario_id = $1', [uid]);
       const { orden } = await tx.one('SELECT COALESCE(MAX(orden), 0) + 1 AS orden FROM bolsillos WHERE usuario_id = $1', [uid]);
-      return tx.one(`INSERT INTO bolsillos (usuario_id, nombre, emoji, orden, es_tarjeta)
-                     VALUES ($1, $2, $3, $4, $5) RETURNING *`, [uid, nombre, emoji, orden, esTarjeta]);
+      const fila = await tx.one(`
+        INSERT INTO bolsillos (usuario_id, nombre, emoji, orden, activo, es_tarjeta, tipo, se_entrega, color, fondo)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
+      [uid, b.nombre, b.emoji, orden, b.activo, b.es_tarjeta, b.tipo, b.se_entrega, b.color, b.fondo]);
+      if (b.es_tarjeta) await asegurarDeudaTarjeta(tx, uid, fila.id);
+      return fila;
     });
     res.status(201).json(nuevo);
   });
 
   app.put('/api/bolsillos/:id', async (req, res) => {
-    const b = await bolsilloPropio(req, req.params.id);
-    const nombre = req.body.nombre !== undefined ? v.texto(req.body.nombre, 'el nombre', { max: 40, requerido: true }) : b.nombre;
-    const activo = req.body.activo !== undefined ? Boolean(req.body.activo) : b.activo;
-    const emoji = req.body.emoji !== undefined ? v.emoji(req.body.emoji) : b.emoji;
-    const esTarjeta = req.body.es_tarjeta !== undefined ? Boolean(req.body.es_tarjeta) : b.es_tarjeta;
+    const actual = await bolsilloPropio(req, req.params.id);
+    const b = await leerBolsillo(req, actual);
+    if (actual.es_tarjeta && !b.es_tarjeta) {
+      throw new v.ErrorValidacion('Para cambiar el bolsillo de la tarjeta, marca otro bolsillo como tarjeta.');
+    }
     const actualizado = await db.transaccion(async (tx) => {
       // Solo puede haber un bolsillo de tarjeta: si marcas este, se desmarca el otro
-      if (esTarjeta && !b.es_tarjeta) {
+      if (b.es_tarjeta && !actual.es_tarjeta) {
         await tx.run('UPDATE bolsillos SET es_tarjeta = false WHERE usuario_id = $1', [req.usuario.id]);
       }
-      return tx.one(`UPDATE bolsillos SET nombre = $1, emoji = $2, activo = $3, es_tarjeta = $4
-                     WHERE id = $5 RETURNING *`, [nombre, emoji, activo, esTarjeta, b.id]);
+      const fila = await tx.one(`
+        UPDATE bolsillos SET nombre = $1, emoji = $2, activo = $3, es_tarjeta = $4, tipo = $5, se_entrega = $6, color = $7, fondo = $8
+        WHERE id = $9 RETURNING *`,
+      [b.nombre, b.emoji, b.activo, b.es_tarjeta, b.tipo, b.se_entrega, b.color, b.fondo, actual.id]);
+      if (b.es_tarjeta && !actual.es_tarjeta) await asegurarDeudaTarjeta(tx, req.usuario.id, actual.id);
+      return fila;
     });
     res.json(actualizado);
   });
@@ -128,6 +174,113 @@ export function crearApp(db) {
         }
       });
     }
+    res.json({ ok: true });
+  });
+
+  // ---------- Conceptos (Mercado → Apartamento, HBO → Gastos fijos...) ----------
+  app.get('/api/conceptos', async (req, res) => {
+    res.json(await db.query(`
+      SELECT c.*, b.nombre AS bolsillo, b.emoji AS bolsillo_emoji
+      FROM conceptos c JOIN bolsillos b ON b.id = c.bolsillo_id
+      WHERE c.usuario_id = $1 ORDER BY b.orden, c.orden, c.nombre`, [req.usuario.id]));
+  });
+
+  app.post('/api/conceptos', async (req, res) => {
+    const uid = req.usuario.id;
+    const bolsillo = await bolsilloPropio(req, req.body.bolsillo_id);
+    const { orden } = await db.one('SELECT COALESCE(MAX(orden), 0) + 1 AS orden FROM conceptos WHERE usuario_id = $1', [uid]);
+    res.status(201).json(await db.one(`
+      INSERT INTO conceptos (usuario_id, nombre, emoji, bolsillo_id, orden) VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+    [uid, v.texto(req.body.nombre, 'el nombre', { max: 40, requerido: true }), v.emoji(req.body.emoji), bolsillo.id, orden]));
+  });
+
+  app.put('/api/conceptos/:id', async (req, res) => {
+    const c = await conceptoPropio(req, req.params.id);
+    const b = req.body || {};
+    res.json(await db.one(`
+      UPDATE conceptos SET nombre = $1, emoji = $2, bolsillo_id = $3, activo = $4 WHERE id = $5 RETURNING *`, [
+      b.nombre !== undefined ? v.texto(b.nombre, 'el nombre', { max: 40, requerido: true }) : c.nombre,
+      b.emoji !== undefined ? v.emoji(b.emoji) : c.emoji,
+      b.bolsillo_id !== undefined ? (await bolsilloPropio(req, b.bolsillo_id)).id : c.bolsillo_id,
+      b.activo !== undefined ? Boolean(b.activo) : c.activo,
+      c.id,
+    ]));
+  });
+
+  // Borrar un concepto no borra sus gastos: solo quedan "sin concepto"
+  app.delete('/api/conceptos/:id', async (req, res) => {
+    const c = await conceptoPropio(req, req.params.id);
+    await db.run('DELETE FROM conceptos WHERE id = $1', [c.id]);
+    res.json({ ok: true });
+  });
+
+  // ---------- Deudas (lo que debes y lo que te deben) ----------
+  app.get('/api/deudas', async (req, res) => {
+    const lector = await quienLeo(db, req, 'todo');
+    res.json(await estadoDeudas(db, lector.uid));
+  });
+
+  app.get('/api/deudas/:id', async (req, res) => {
+    const lector = await quienLeo(db, req, 'todo');
+    const d = (await estadoDeudas(db, lector.uid)).find((x) => x.id === v.id(req.params.id));
+    if (!d) return res.status(404).json({ error: 'Esa deuda no existe.' });
+    const condicion = d.es_tarjeta
+      ? `(m.deuda_id = $2 OR (m.tipo = 'gasto' AND m.medio = '${MEDIO_TARJETA}'))`
+      : 'm.deuda_id = $2';
+    d.movimientos = await db.query(`${SELECT_MOV} WHERE m.usuario_id = $1 AND ${condicion}
+      ORDER BY m.fecha DESC, m.id DESC LIMIT 300`, [lector.uid, d.id]);
+    res.json(d);
+  });
+
+  app.post('/api/deudas', async (req, res) => {
+    const uid = req.usuario.id;
+    const b = req.body || {};
+    const nombre = v.texto(b.nombre, 'el nombre', { max: 40, requerido: true });
+    const emoji = v.emoji(b.emoji);
+    const direccion = v.unoDe(b.direccion, ['debo', 'me_deben'], 'La dirección');
+    const monto = v.pesos(b.monto_inicial ?? 0, 'monto inicial', { positivo: false });
+    const nueva = await db.transaccion(async (tx) => {
+      // Para lo que debes, por defecto se crea un bolsillo de deuda donde apartar la plata
+      let bolsilloId = null;
+      if (direccion === 'debo' && b.bolsillo === 'nuevo') {
+        const { orden } = await tx.one('SELECT COALESCE(MAX(orden), 0) + 1 AS orden FROM bolsillos WHERE usuario_id = $1', [uid]);
+        bolsilloId = (await tx.one(`
+          INSERT INTO bolsillos (usuario_id, nombre, emoji, orden, tipo) VALUES ($1, $2, $3, $4, 'deuda') RETURNING id`,
+        [uid, `Deuda ${nombre}`.slice(0, 40), emoji, orden])).id;
+      } else if (direccion === 'debo' && b.bolsillo) {
+        bolsilloId = (await bolsilloPropio(req, b.bolsillo)).id;
+      }
+      return tx.one(`
+        INSERT INTO deudas (usuario_id, nombre, emoji, direccion, monto_inicial, bolsillo_id)
+        VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`, [uid, nombre, emoji, direccion, monto, bolsilloId]);
+    });
+    res.status(201).json(nueva);
+  });
+
+  app.put('/api/deudas/:id', async (req, res) => {
+    const d = await deudaPropia(req, req.params.id);
+    const b = req.body || {};
+    let bolsilloId = d.bolsillo_id;
+    if (b.bolsillo_id !== undefined && !d.es_tarjeta) {
+      bolsilloId = b.bolsillo_id ? (await bolsilloPropio(req, b.bolsillo_id)).id : null;
+    }
+    res.json(await db.one(`
+      UPDATE deudas SET nombre = $1, emoji = $2, monto_inicial = $3, bolsillo_id = $4, activo = $5 WHERE id = $6 RETURNING *`, [
+      b.nombre !== undefined ? v.texto(b.nombre, 'el nombre', { max: 40, requerido: true }) : d.nombre,
+      b.emoji !== undefined ? v.emoji(b.emoji) : d.emoji,
+      b.monto_inicial !== undefined ? v.pesos(b.monto_inicial, 'monto inicial', { positivo: false }) : d.monto_inicial,
+      bolsilloId,
+      b.activo !== undefined ? Boolean(b.activo) : d.activo,
+      d.id,
+    ]));
+  });
+
+  app.delete('/api/deudas/:id', async (req, res) => {
+    const d = await deudaPropia(req, req.params.id);
+    if (d.es_tarjeta) throw new v.ErrorValidacion('La deuda de la tarjeta no se borra.');
+    const { n } = await db.one('SELECT COUNT(*) AS n FROM movimientos WHERE deuda_id = $1', [d.id]);
+    if (n > 0) throw new v.ErrorValidacion('Esta deuda tiene movimientos. Puedes ocultarla en vez de borrarla.');
+    await db.run('DELETE FROM deudas WHERE id = $1', [d.id]);
     res.json({ ok: true });
   });
 
@@ -177,11 +330,12 @@ export function crearApp(db) {
   }
 
   app.get('/api/quincenas', async (req, res) => {
+    const lector = await quienLeo(db, req, 'todo');
     res.json(await db.query(`
       SELECT q.*, COALESCE(SUM(r.monto), 0) AS repartido
       FROM quincenas q LEFT JOIN repartos r ON r.quincena_id = q.id
       WHERE q.usuario_id = $1
-      GROUP BY q.id ORDER BY q.fecha DESC`, [req.usuario.id]));
+      GROUP BY q.id ORDER BY q.fecha DESC`, [lector.uid]));
   });
 
   // Sugiere la próxima quincena y muestra lo que repartiste la vez anterior
@@ -202,7 +356,8 @@ export function crearApp(db) {
   });
 
   app.get('/api/quincenas/:id', async (req, res) => {
-    const q = await quincenaCompleta(req.usuario.id, v.id(req.params.id));
+    const lector = await quienLeo(db, req, 'todo');
+    const q = await quincenaCompleta(lector.uid, v.id(req.params.id));
     if (!q) return res.status(404).json({ error: 'Esa quincena no existe.' });
     res.json(q);
   });
@@ -240,31 +395,77 @@ export function crearApp(db) {
   });
 
   // ---------- Movimientos ----------
+  /**
+   * Lee y revisa un movimiento. Reglas:
+   *  - gasto: concepto y/o bolsillo; medio Débito / Efectivo, Tarjeta de crédito
+   *           o "Lo pagó alguien que me debe" (entonces hay que decir quién)
+   *  - ingreso: entra a un bolsillo
+   *  - abono: a una deuda que TÚ tienes; sale de un bolsillo (por defecto el de esa deuda)
+   *  - prestamo / devolucion: con una persona que TE debe
+   */
   async function leerMovimiento(req) {
-    const body = req.body;
+    const body = req.body || {};
     const tipo = v.unoDe(body.tipo || 'gasto', TIPOS, 'El tipo');
-    const medio = v.unoDe(body.medio, MEDIOS, 'El medio de pago');
-    if (tipo === 'pago_tarjeta' && medio === 'Tarjeta') {
-      throw new v.ErrorValidacion('La tarjeta se paga desde otra cuenta (Nequi, Débito, Efectivo o Nu).');
+    let medio = MEDIO_DEBITO;
+    let conceptoId = null;
+    let deudaId = null;
+    let bolsilloId = null;
+    const bolsilloElegido = async () => (body.bolsillo_id ? (await bolsilloPropio(req, body.bolsillo_id)).id : null);
+
+    if (tipo === 'gasto') {
+      const concepto = body.concepto_id ? await conceptoPropio(req, body.concepto_id) : null;
+      conceptoId = concepto?.id ?? null;
+      bolsilloId = (await bolsilloElegido()) || concepto?.bolsillo_id;
+      if (!bolsilloId) throw new v.ErrorValidacion('Elige un concepto o un bolsillo.');
+      medio = v.unoDe(body.medio, MEDIOS, 'El medio de pago');
+      if (medio === MEDIO_TARJETA && !await db.one('SELECT 1 FROM bolsillos WHERE usuario_id = $1 AND es_tarjeta', [req.usuario.id])) {
+        throw new v.ErrorValidacion('Primero marca un bolsillo como "tarjeta de crédito" en Bolsillos.');
+      }
+      if (medio === MEDIO_DEUDOR) {
+        if (!body.deuda_id) throw new v.ErrorValidacion('Elige quién lo pagó.');
+        const d = await deudaPropia(req, body.deuda_id);
+        if (d.direccion !== 'me_deben') throw new v.ErrorValidacion('Elige a una persona que te debe.');
+        deudaId = d.id;
+      }
+    } else if (tipo === 'ingreso') {
+      bolsilloId = await bolsilloElegido();
+      if (!bolsilloId) throw new v.ErrorValidacion('Elige el bolsillo donde entra la plata.');
+    } else {
+      if (!body.deuda_id) throw new v.ErrorValidacion(tipo === 'abono' ? 'Elige la deuda que vas a abonar.' : 'Elige la persona.');
+      const d = await deudaPropia(req, body.deuda_id);
+      if (tipo === 'abono' && d.direccion !== 'debo') throw new v.ErrorValidacion('Solo puedes abonar a una deuda que tú tienes.');
+      if (tipo !== 'abono' && d.direccion !== 'me_deben') {
+        throw new v.ErrorValidacion('Los préstamos y las devoluciones son con personas que te deben.');
+      }
+      deudaId = d.id;
+      bolsilloId = (await bolsilloElegido()) || (tipo === 'abono' ? d.bolsillo_id : null);
+      if (!bolsilloId) throw new v.ErrorValidacion('Elige el bolsillo.');
     }
+
     return {
       fecha: v.fecha(body.fecha),
       tipo,
-      bolsillo_id: (await bolsilloPropio(req, body.bolsillo_id)).id,
+      bolsillo_id: bolsilloId,
       medio,
       valor: v.pesos(body.valor),
       descripcion: v.texto(body.descripcion, 'La descripción'),
+      concepto_id: conceptoId,
+      deuda_id: deudaId,
     };
   }
 
-  const movimientoCompleto = (uid, mid) => db.one(`
-    SELECT m.*, b.nombre AS bolsillo, b.emoji AS bolsillo_emoji
+  const SELECT_MOV = `
+    SELECT m.*, b.nombre AS bolsillo, b.emoji AS bolsillo_emoji,
+           c.nombre AS concepto, c.emoji AS concepto_emoji, d.nombre AS deuda, d.emoji AS deuda_emoji
     FROM movimientos m JOIN bolsillos b ON b.id = m.bolsillo_id
-    WHERE m.id = $1 AND m.usuario_id = $2`, [mid, uid]);
+    LEFT JOIN conceptos c ON c.id = m.concepto_id LEFT JOIN deudas d ON d.id = m.deuda_id`;
+
+  const movimientoCompleto = (uid, mid) => db.one(`${SELECT_MOV} WHERE m.id = $1 AND m.usuario_id = $2`, [mid, uid]);
 
   app.get('/api/movimientos', async (req, res) => {
+    const lector = await quienLeo(db, req, 'todo');
     const filtros = ['m.usuario_id = $1'];
-    const params = [req.usuario.id];
+    const params = [lector.uid];
     const agregar = (sql, valor) => { params.push(valor); filtros.push(sql.replace('?', `$${params.length}`)); };
     if (req.query.mes) {
       const { desde, hasta } = rangoMes(v.mes(req.query.mes));
@@ -272,12 +473,11 @@ export function crearApp(db) {
       agregar('m.fecha <= ?', hasta);
     }
     if (req.query.bolsillo) agregar('m.bolsillo_id = ?', v.id(req.query.bolsillo, 'bolsillo'));
+    if (req.query.concepto) agregar('m.concepto_id = ?', v.id(req.query.concepto, 'concepto'));
+    if (req.query.deuda) agregar('m.deuda_id = ?', v.id(req.query.deuda, 'deuda'));
     if (req.query.medio) agregar('m.medio = ?', v.unoDe(req.query.medio, MEDIOS, 'El medio'));
     if (req.query.tipo) agregar('m.tipo = ?', v.unoDe(req.query.tipo, TIPOS, 'El tipo'));
-    res.json(await db.query(`
-      SELECT m.*, b.nombre AS bolsillo, b.emoji AS bolsillo_emoji
-      FROM movimientos m JOIN bolsillos b ON b.id = m.bolsillo_id
-      WHERE ${filtros.join(' AND ')} ORDER BY m.fecha DESC, m.id DESC LIMIT 1000`, params));
+    res.json(await db.query(`${SELECT_MOV} WHERE ${filtros.join(' AND ')} ORDER BY m.fecha DESC, m.id DESC LIMIT 1000`, params));
   });
 
   app.get('/api/movimientos/:id', async (req, res) => {
@@ -289,9 +489,9 @@ export function crearApp(db) {
   app.post('/api/movimientos', async (req, res) => {
     const m = await leerMovimiento(req);
     const r = await db.one(`
-      INSERT INTO movimientos (usuario_id, fecha, tipo, bolsillo_id, medio, valor, descripcion)
-      VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-    [req.usuario.id, m.fecha, m.tipo, m.bolsillo_id, m.medio, m.valor, m.descripcion]);
+      INSERT INTO movimientos (usuario_id, fecha, tipo, bolsillo_id, medio, valor, descripcion, concepto_id, deuda_id)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+    [req.usuario.id, m.fecha, m.tipo, m.bolsillo_id, m.medio, m.valor, m.descripcion, m.concepto_id, m.deuda_id]);
     res.status(201).json(await movimientoCompleto(req.usuario.id, r.id));
   });
 
@@ -299,9 +499,10 @@ export function crearApp(db) {
     const mid = v.id(req.params.id);
     const m = await leerMovimiento(req);
     const r = await db.run(`
-      UPDATE movimientos SET fecha = $1, tipo = $2, bolsillo_id = $3, medio = $4, valor = $5, descripcion = $6
-      WHERE id = $7 AND usuario_id = $8`,
-    [m.fecha, m.tipo, m.bolsillo_id, m.medio, m.valor, m.descripcion, mid, req.usuario.id]);
+      UPDATE movimientos SET fecha = $1, tipo = $2, bolsillo_id = $3, medio = $4, valor = $5, descripcion = $6,
+        concepto_id = $7, deuda_id = $8
+      WHERE id = $9 AND usuario_id = $10`,
+    [m.fecha, m.tipo, m.bolsillo_id, m.medio, m.valor, m.descripcion, m.concepto_id, m.deuda_id, mid, req.usuario.id]);
     if (!r.rowCount) return res.status(404).json({ error: 'Ese movimiento no existe.' });
     res.json(await movimientoCompleto(req.usuario.id, mid));
   });
@@ -319,7 +520,8 @@ export function crearApp(db) {
     JOIN bolsillos o ON o.id = t.origen_id JOIN bolsillos d ON d.id = t.destino_id`;
 
   app.get('/api/transferencias', async (req, res) => {
-    const params = [req.usuario.id];
+    const lector = await quienLeo(db, req, 'todo');
+    const params = [lector.uid];
     let extra = '';
     if (req.query.mes) {
       const { desde, hasta } = rangoMes(v.mes(req.query.mes));
@@ -348,16 +550,19 @@ export function crearApp(db) {
 
   // ---------- Resumen del mes ----------
   app.get('/api/resumen', async (req, res) => {
+    const lector = await quienLeo(db, req, 'todo');
     const hoy = new Date();
     const mesPedido = req.query.mes || `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}`;
-    const resumen = await resumenMes(db, req.usuario.id, v.mes(mesPedido));
-    resumen.tarjeta = await estadoTarjeta(db, req.usuario.id, resumen.hasta);
+    const resumen = await resumenMes(db, lector.uid, v.mes(mesPedido));
+    const deudas = await estadoDeudas(db, lector.uid, resumen.hasta);
+    resumen.tarjeta = estadoTarjeta(deudas);
+    resumen.deudas = deudas.filter((d) => !d.es_tarjeta && (d.activo || d.pendiente));
     res.json(resumen);
   });
 
   // ---------- Borrar todos los datos del usuario (para empezar de cero) ----------
   // Borra SUS quincenas, repartos, movimientos y transferencias: sus bolsillos quedan en $0.
-  // Se conservan los bolsillos y la cuenta. Exige escribir "BORRAR".
+  // Se conservan los bolsillos, conceptos, deudas y la cuenta. Exige escribir "BORRAR".
   app.post('/api/reiniciar', async (req, res) => {
     if (req.body?.confirmacion !== 'BORRAR') {
       throw new v.ErrorValidacion('Para borrar todo escribe BORRAR en mayúsculas.');
@@ -382,12 +587,18 @@ export function crearApp(db) {
     bolsillos_nombre_unico: 'Ya existe un bolsillo con ese nombre.',
     quincenas_fecha_unica: 'Ya registraste una quincena con esa fecha.',
     usuarios_usuario_unico: 'Ese usuario ya existe. Elige otro.',
+    conceptos_nombre_unico: 'Ya existe un concepto con ese nombre.',
+    deudas_nombre_unico: 'Ya existe una deuda con ese nombre.',
   };
   app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
     if (err instanceof v.ErrorValidacion) return res.status(err.status || 400).json({ error: err.message });
     if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Los datos enviados no son JSON válido.' });
+    if (err.type === 'entity.too.large') return res.status(413).json({ error: 'Lo que enviaste es demasiado grande.' });
     if (err.code === '23505') { // violación de "UNIQUE" en PostgreSQL
       return res.status(409).json({ error: CONFLICTOS[err.constraint] || 'Ese dato ya existe.' });
+    }
+    if (err.code === '23503') { // algo que se quiere borrar todavía se usa en otro lado
+      return res.status(409).json({ error: 'No se puede: todavía hay movimientos que lo usan.' });
     }
     console.error(err);
     res.status(500).json({ error: 'Error interno del servidor.' });

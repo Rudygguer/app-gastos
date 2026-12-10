@@ -70,3 +70,19 @@ export function id(valor, campo = 'id') {
   if (!Number.isInteger(n) || n <= 0) throw new ErrorValidacion(`${campo} no es válido.`);
   return n;
 }
+
+/** Un color en formato #RRGGBB (o nada). */
+export function color(valor) {
+  if (valor === undefined || valor === null || valor === '') return null;
+  if (typeof valor !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(valor)) {
+    throw new ErrorValidacion('El color debe tener el formato #RRGGBB.');
+  }
+  return valor.toLowerCase();
+}
+
+/** Error 403: no tienes permiso para esto. */
+export function prohibido(mensaje) {
+  const e = new ErrorValidacion(mensaje);
+  e.status = 403;
+  return e;
+}

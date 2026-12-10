@@ -68,4 +68,46 @@ export function moverMes(mes, delta) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 
-export const NOMBRE_TIPO = { gasto: 'Gasto', ingreso: 'Ingreso', pago_tarjeta: 'Pago de tarjeta' };
+export const NOMBRE_TIPO = {
+  gasto: 'Gasto', ingreso: 'Ingreso', abono: 'Abono a deuda', prestamo: 'Préstamo', devolucion: 'Me devolvieron',
+};
+
+export const MEDIO_DEBITO = 'Débito / Efectivo';
+export const MEDIO_TARJETA = 'Tarjeta de crédito';
+export const MEDIO_DEUDOR = 'Lo pagó alguien que me debe';
+
+/** 'galeria:oceano' → '/fondos/oceano.svg'   'imagen:12' → '/api/imagenes/12' */
+export function urlFondo(fondo) {
+  if (!fondo) return null;
+  if (fondo.startsWith('galeria:')) return `/fondos/${fondo.slice(8)}.svg`;
+  if (fondo.startsWith('imagen:')) return `/api/imagenes/${fondo.slice(7)}`;
+  return null;
+}
+
+/**
+ * Achica una foto en el navegador antes de subirla (así pesa ~150 KB en vez de varios MB)
+ * y la devuelve en base64, lista para enviar al servidor.
+ */
+export async function achicarImagen(archivo, maxLado = 1600) {
+  if (!archivo.type.startsWith('image/')) throw new Error('Ese archivo no es una imagen.');
+  const url = URL.createObjectURL(archivo);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const escala = Math.min(1, maxLado / Math.max(img.naturalWidth, img.naturalHeight));
+    const lienzo = document.createElement('canvas');
+    lienzo.width = Math.round(img.naturalWidth * escala);
+    lienzo.height = Math.round(img.naturalHeight * escala);
+    lienzo.getContext('2d').drawImage(img, 0, 0, lienzo.width, lienzo.height);
+    let calidad = 0.82;
+    let datos = lienzo.toDataURL('image/jpeg', calidad);
+    while (datos.length > 600_000 && calidad > 0.4) { // que no pase de ~450 KB
+      calidad -= 0.12;
+      datos = lienzo.toDataURL('image/jpeg', calidad);
+    }
+    return datos.split(',')[1];
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}

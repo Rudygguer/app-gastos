@@ -20,6 +20,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 
 body {
   margin: 0;
@@ -166,7 +167,7 @@ input:focus, select:focus { outline: 2px solid var(--azul); outline-offset: 1px;
 .dos-columnas { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 
 fieldset.segmentado {
-  display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; border: none; padding: 0; margin: 0;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); gap: 0; border: none; padding: 0; margin: 0;
 }
 fieldset.segmentado legend { font-weight: 600; font-size: .9rem; margin-bottom: 6px; }
 fieldset.segmentado label { position: relative; }
@@ -208,8 +209,8 @@ fieldset.segmentado input:focus-visible + span { outline: 2px solid var(--azul);
 }
 .boton:hover { border-color: var(--azul); }
 .boton:disabled { opacity: .5; cursor: not-allowed; }
-.boton-primario { background: var(--azul); color: var(--blanco); border-color: var(--azul); }
-.boton-primario:hover { background: #173d60; }
+.boton-primario { background: var(--boton, var(--azul)); color: var(--blanco); border-color: var(--boton, var(--azul)); }
+.boton-primario:hover { filter: brightness(.88); }
 .boton-peligro { color: var(--rojo); border-color: var(--rojo); }
 .boton-ancho { width: 100%; margin-top: 16px; }
 .boton-pequeno { min-height: 36px; padding: 6px 12px; font-size: .85rem; }
@@ -300,3 +301,77 @@ body.es-admin .solo-admin { display: inline-flex; }
 .codigo { font-family: ui-monospace, Consolas, monospace; letter-spacing: .04em; }
 .casilla { display: flex; align-items: center; gap: 8px; margin: 16px 0; cursor: pointer; }
 .casilla input { width: 20px; height: 20px; }
+
+/* ---------- Parte 3: tres cifras, deudas, conceptos ---------- */
+.cifras { display: flex; flex-direction: column; gap: 10px; }
+.cifra { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.cifra > div { display: flex; flex-direction: column; }
+.cifra small { font-size: .78rem; }
+.cifra strong { font-size: 1.15rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cifra.total { border-top: 1px solid var(--borde); padding-top: 10px; }
+.cifra.total strong { font-size: 1.6rem; color: var(--azul); }
+.cuadrar summary { cursor: pointer; color: var(--azul); font-weight: 600; margin-top: 4px; }
+.cuadrar form { margin-top: 10px; }
+details.tarjeta > summary { cursor: pointer; font-weight: 700; color: var(--azul); }
+details.tarjeta[open] > summary { margin-bottom: 14px; }
+.chip {
+  align-self: flex-start; font-size: .7rem; padding: 1px 8px; border-radius: 99px;
+  background: rgba(0, 0, 0, .08);
+}
+.fila-dato.grande strong { font-size: 1.5rem; }
+.tarjeta .barra { margin: 8px 0; }
+.item-principal .barra { margin-top: 6px; height: 6px; }
+.input-emoji { flex: 0 0 64px !important; width: 64px; text-align: center; }
+.casilla { flex-wrap: wrap; }
+.casilla .ayuda { flex-basis: 100%; }
+.fila-barra { grid-template-columns: minmax(80px, 140px) 1fr auto; }
+
+/* ---------- Parte 4: colores e imágenes ---------- */
+/* Bolsillo con color: el color llega en la variable --color-bolsillo */
+.bolsillo.con-color { background: var(--color-bolsillo); border-color: var(--color-bolsillo); color: var(--blanco); }
+.bolsillo.con-color .nombre, .bolsillo.con-imagen .nombre { color: rgba(255, 255, 255, .9); }
+.bolsillo.con-color .monto.negativo, .bolsillo.con-imagen .monto.negativo { color: #ffd2cc; }
+.bolsillo.con-imagen { background-size: cover; background-position: center; color: var(--blanco); min-height: 96px; }
+.bolsillo.con-imagen .monto { text-shadow: 0 1px 3px rgba(0, 0, 0, .5); }
+.bolsillo.con-color .chip, .bolsillo.con-imagen .chip { background: rgba(255, 255, 255, .25); }
+.vista-previa { max-width: 340px; }
+
+.panel-editor { flex-basis: 100%; padding: 12px 0 4px; }
+.panel-editor[hidden] { display: none; }
+.panel-editor h3 { margin: 14px 0 8px; }
+.item-con-panel { flex-direction: column; align-items: stretch; }
+.fila-item { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+
+.selector-color { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.muestra-color {
+  width: 36px; height: 36px; border-radius: 50%; cursor: pointer;
+  background: var(--muestra); border: 3px solid var(--blanco); box-shadow: 0 0 0 1px var(--borde);
+}
+.muestra-color[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--texto); }
+.otro-color { display: flex; align-items: center; gap: 6px; font-size: .85rem; cursor: pointer; }
+.otro-color input { width: 40px; height: 36px; padding: 2px; min-height: 0; }
+
+.selector-fondo { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
+.miniatura {
+  position: relative; height: 64px; border-radius: 10px; cursor: pointer; overflow: hidden;
+  border: 2px solid var(--borde); background: var(--fondo) center / cover; padding: 0;
+  display: flex; align-items: flex-end;
+}
+.miniatura span {
+  width: 100%; padding: 2px 4px; font-size: .72rem; color: var(--blanco); background: rgba(0, 0, 0, .45);
+}
+.miniatura.ninguno span, .miniatura.subir span { background: none; color: var(--texto); }
+.miniatura.ninguno, .miniatura.subir { align-items: center; justify-content: center; text-align: center; }
+.miniatura.subir { border-style: dashed; }
+.miniatura[aria-pressed="true"] { border-color: var(--azul); box-shadow: 0 0 0 2px var(--azul); }
+
+/* Fondo de toda la app: las tarjetas quedan blancas encima para que se lea bien */
+body.con-fondo { background-size: cover; background-position: center; background-attachment: fixed; }
+body.con-fondo.fondo-patron { background-size: auto; background-repeat: repeat; }
+body.con-fondo main { background: rgba(244, 246, 249, .88); border-radius: 16px; margin-top: 12px; }
+
+@media (min-width: 768px) {
+  .resumen-superior { align-items: start; }
+}
+.tarjeta + .tarjeta, .tarjeta + details.tarjeta, form.tarjeta + form.tarjeta { margin-top: 12px; }
+.tarjeta > h2:first-child { margin-top: 0; }
