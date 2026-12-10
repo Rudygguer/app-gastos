@@ -375,3 +375,10 @@ body.con-fondo main { background: rgba(244, 246, 249, .88); border-radius: 16px;
 }
 .tarjeta + .tarjeta, .tarjeta + details.tarjeta, form.tarjeta + form.tarjeta { margin-top: 12px; }
 .tarjeta > h2:first-child { margin-top: 0; }
+/* Bolsillo con imagen y color: el color se ve en el borde y en una franja abajo */
+.bolsillo.con-color.con-imagen { border: 2px solid var(--color-bolsillo); box-shadow: inset 0 -6px 0 var(--color-bolsillo), var(--sombra); }
+.barra-aceptar { position: sticky; bottom: calc(var(--alto-nav) + env(safe-area-inset-bottom)); background: var(--blanco); padding: 10px 0; margin-bottom: 0; }
+@media (min-width: 768px) { .barra-aceptar { bottom: 0; } }
+.fila-form { flex-wrap: wrap; }
+.fila-form input { min-width: 140px; }
+.fila-form select { flex: 0 1 auto; width: auto; max-width: 100%; }

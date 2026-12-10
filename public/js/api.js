@@ -111,3 +111,42 @@ export async function achicarImagen(archivo, maxLado = 1600) {
     URL.revokeObjectURL(url);
   }
 }
+
+/**
+ * Saca el color principal de una imagen, para proponerlo como color del bolsillo.
+ * Achica la imagen a 32x32, agrupa los píxeles por colores parecidos y se queda con
+ * el grupo más grande (ignorando casi-blancos y casi-negros). Si sale muy claro, lo
+ * oscurece un poco para que el texto blanco se lea encima.
+ */
+export async function colorDeImagen(url) {
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  const lienzo = document.createElement('canvas');
+  lienzo.width = 32;
+  lienzo.height = 32;
+  const ctx = lienzo.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, 32, 32);
+  const px = ctx.getImageData(0, 0, 32, 32).data;
+  const grupos = new Map();
+  for (let i = 0; i < px.length; i += 4) {
+    const [r, g, b, a] = [px[i], px[i + 1], px[i + 2], px[i + 3]];
+    if (a < 128) continue;
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const peso = max > 240 && min > 225 ? 0.1 : max < 25 ? 0.2 : 1; // casi blanco o casi negro cuentan poco
+    const clave = `${r >> 6}-${g >> 6}-${b >> 6}`;
+    const x = grupos.get(clave) || { n: 0, r: 0, g: 0, b: 0 };
+    x.n += peso; x.r += r * peso; x.g += g * peso; x.b += b * peso;
+    grupos.set(clave, x);
+  }
+  const mayor = [...grupos.values()].sort((a, b) => b.n - a.n)[0];
+  if (!mayor) return null;
+  let [r, g, b] = [mayor.r / mayor.n, mayor.g / mayor.n, mayor.b / mayor.n];
+  const luz = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  if (luz > 0.6) {
+    const f = 0.6 / luz;
+    [r, g, b] = [r * f, g * f, b * f];
+  }
+  return `#${[r, g, b].map((c) => Math.round(c).toString(16).padStart(2, '0')).join('')}`;
+}

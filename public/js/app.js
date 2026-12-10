@@ -5,7 +5,7 @@
 // dibuja la pantalla que corresponde, pidiéndole los datos al servidor.
 import {
   api, pesos, leerPesos, fechaCorta, nombreMes, nombreQuincena, hoy, mesActual, moverMes, NOMBRE_TIPO,
-  MEDIO_DEBITO, MEDIO_TARJETA, MEDIO_DEUDOR, urlFondo, achicarImagen,
+  MEDIO_DEBITO, MEDIO_TARJETA, MEDIO_DEUDOR, urlFondo, achicarImagen, colorDeImagen,
 } from './api.js';
 
 const vista = document.getElementById('vista');
@@ -960,6 +960,7 @@ function selectorFondo(actual, imagenes, alElegir) {
     if (!f) return;
     const datos = await achicarImagen(f);
     const r = await api('/imagenes', { metodo: 'POST', datos: { datos } });
+    imagenes.unshift({ id: r.id }); // para que aparezca en la lista sin recargar
     aviso('Imagen subida.');
     await alElegir(r.fondo);
   }));
@@ -1051,27 +1052,69 @@ async function vistaBolsillos() {
   }));
   botonEmojiNuevo.addEventListener('click', () => { panelNuevo.hidden = !panelNuevo.hidden; });
 
-  /** Panel para cambiar emoji, tipo, "se entrega", color e imagen de un bolsillo. */
+  /**
+   * Panel para cambiar emoji, tipo, "se entrega", color e imagen de un bolsillo.
+   * Los cambios quedan en un "borrador" y la vista previa se actualiza al momento;
+   * solo se guardan al tocar Aceptar. Cancelar deja todo como estaba.
+   */
   function editor(b) {
     const panel = h('div', { class: 'panel-editor', hidden: true });
-    const se = h('input', { type: 'checkbox', checked: b.se_entrega, disabled: b.tipo === 'deuda' });
-    se.addEventListener('change', () => cambiar(b, { se_entrega: se.checked }, se.checked
-      ? `"${b.nombre}" ya no cuenta en "Plata disponible": esa plata se entrega al repartir.`
-      : `"${b.nombre}" vuelve a contar en "Plata disponible".`));
-    const tipo = h('select', { disabled: b.es_tarjeta },
-      opcionesSelect([
-        { valor: 'normal', texto: 'Para gastos (cuenta en Plata disponible)' },
-        { valor: 'deuda', texto: 'Para una deuda (cuenta en Plata en bolsillo)' },
-      ], b.tipo));
-    tipo.addEventListener('change', () => cambiar(b, { tipo: tipo.value }, 'Tipo cambiado.'));
-    panel.append(
-      h('h3', {}, 'Emoji'), selectorEmoji((e) => cambiar(b, { emoji: e }, e ? `Emoji cambiado a ${e}` : 'Quedó sin emoji.')),
-      campo('Tipo', tipo, b.es_tarjeta ? 'El bolsillo de la tarjeta siempre es para deuda.' : null),
-      h('label', { class: 'casilla' }, se, h('span', {}, 'Se entrega al repartir'),
-        h('small', { class: 'ayuda' }, 'Márcalo si esa plata sale de tu cuenta apenas la repartes (ej. Nequi, Transporte). Así no se suma en las tres cifras.')),
-      h('h3', {}, 'Color'), selectorColor(b.color, (c) => cambiar(b, { color: c }, 'Color cambiado.'), { textoDefecto: 'Sin color' }),
-      h('h3', {}, 'Imagen de fondo'), selectorFondo(b.fondo, imagenes, (f) => cambiar(b, { fondo: f }, 'Imagen cambiada.')),
-      h('h3', {}, 'Así se ve'), h('div', { class: 'grilla-bolsillos vista-previa' }, fichaBolsillo(b)));
+    const original = { emoji: b.emoji, tipo: b.tipo, se_entrega: b.se_entrega, color: b.color, fondo: b.fondo };
+    let borrador = { ...original };
+    let nota = null;
+
+    const cambiarBorrador = (cambio, mensaje = null) => {
+      borrador = { ...borrador, ...cambio };
+      nota = mensaje;
+      dibujar();
+    };
+
+    async function elegirFondo(f) {
+      cambiarBorrador({ fondo: f });
+      if (!f) return;
+      try {
+        const c = await colorDeImagen(urlFondo(f));
+        if (c && borrador.fondo === f) cambiarBorrador({ color: c }, '🎨 Te propongo este color, sacado de la imagen. Puedes cambiarlo.');
+      } catch { /* si no se puede leer la imagen, no se propone color */ }
+    }
+
+    function dibujar() {
+      const se = h('input', { type: 'checkbox', checked: borrador.se_entrega, disabled: borrador.tipo === 'deuda' });
+      se.addEventListener('change', () => cambiarBorrador({ se_entrega: se.checked }));
+      const tipo = h('select', { disabled: b.es_tarjeta },
+        opcionesSelect([
+          { valor: 'normal', texto: 'Para gastos (cuenta en Plata disponible)' },
+          { valor: 'deuda', texto: 'Para una deuda (cuenta en Plata en bolsillo)' },
+        ], borrador.tipo));
+      tipo.addEventListener('change', () => cambiarBorrador({ tipo: tipo.value, se_entrega: tipo.value === 'deuda' ? false : borrador.se_entrega }));
+      const aceptar = h('button', {
+        type: 'button', class: 'boton boton-primario',
+        onclick: () => conCarga(aceptar, async () => {
+          const cambios = Object.fromEntries(Object.entries(borrador).filter(([k, x]) => x !== original[k]));
+          if (!Object.keys(cambios).length) { panel.hidden = true; return; }
+          await cambiar(b, cambios, `"${b.nombre}" guardado.`);
+        }),
+      }, 'Aceptar');
+      panel.replaceChildren(...[
+        h('h3', {}, 'Emoji'), selectorEmoji((e) => cambiarBorrador({ emoji: e })),
+        campo('Tipo', tipo, b.es_tarjeta ? 'El bolsillo de la tarjeta siempre es para deuda.' : null),
+        h('label', { class: 'casilla' }, se, h('span', {}, 'Se entrega al repartir'),
+          h('small', { class: 'ayuda' }, 'Márcalo si esa plata sale de tu cuenta apenas la repartes (ej. Nequi, Transporte). Así no se suma en las tres cifras.')),
+        h('h3', {}, 'Imagen de fondo'), selectorFondo(borrador.fondo, imagenes, elegirFondo),
+        h('h3', {}, 'Color'),
+        nota ? h('p', { class: 'estado ok' }, nota) : null,
+        selectorColor(borrador.color, (c) => cambiarBorrador({ color: c }), { textoDefecto: 'Sin color' }),
+        h('h3', {}, 'Así se ve'), h('div', { class: 'grilla-bolsillos vista-previa' }, fichaBolsillo({ ...b, ...borrador })),
+        h('div', { class: 'acciones barra-aceptar' },
+          aceptar,
+          h('button', {
+            type: 'button', class: 'boton',
+            onclick: () => { borrador = { ...original }; nota = null; panel.hidden = true; dibujar(); },
+          }, 'Cancelar')),
+      ].filter(Boolean)); // replaceChildren escribiría "null" como texto
+    }
+
+    dibujar();
     const boton = h('button', {
       type: 'button', class: 'boton-emoji', 'aria-label': `Personalizar ${b.nombre}`,
       onclick: () => { panel.hidden = !panel.hidden; },
