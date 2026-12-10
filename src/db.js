@@ -309,6 +309,13 @@ const MIGRACIONES = [
     // Como en Windows: si está activo, el color principal sale de la imagen de fondo de la app
     sql: `ALTER TABLE usuarios ADD COLUMN color_auto BOOLEAN NOT NULL DEFAULT true;`,
   },
+  {
+    version: 4,
+    nombre: 'Ajuste de la imagen de fondo',
+    // 'llenar': cubre toda la pantalla (puede recortar las orillas); 'completa': se ve entera
+    sql: `ALTER TABLE usuarios ADD COLUMN fondo_ajuste TEXT NOT NULL DEFAULT 'llenar'
+           CONSTRAINT usuarios_fondo_ajuste_check CHECK (fondo_ajuste IN ('llenar', 'completa'));`,
+  },
 ];
 
 // ---------------------------------------------------------------------------

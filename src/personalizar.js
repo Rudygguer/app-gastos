@@ -35,19 +35,21 @@ export const RUTA_SUBIR_IMAGEN = '/api/imagenes';
 
 export function rutasPersonalizar(app, db) {
   app.get('/api/preferencias', async (req, res) => {
-    res.json(await db.one('SELECT color_principal, color_botones, fondo, color_auto FROM usuarios WHERE id = $1', [req.usuario.id]));
+    res.json(await db.one('SELECT color_principal, color_botones, fondo, color_auto, fondo_ajuste FROM usuarios WHERE id = $1', [req.usuario.id]));
   });
 
   // color_auto: si es true, el navegador saca el color principal de la imagen de fondo
   // (lo calcula el navegador porque es quien tiene la imagen dibujada) y lo envía aquí.
   app.put('/api/preferencias', async (req, res) => {
     const b = req.body || {};
-    const actual = await db.one('SELECT color_auto FROM usuarios WHERE id = $1', [req.usuario.id]);
+    const actual = await db.one('SELECT color_auto, fondo_ajuste FROM usuarios WHERE id = $1', [req.usuario.id]);
     const fila = await db.one(`
-      UPDATE usuarios SET color_principal = $1, color_botones = $2, fondo = $3, color_auto = $4 WHERE id = $5
-      RETURNING color_principal, color_botones, fondo, color_auto`,
+      UPDATE usuarios SET color_principal = $1, color_botones = $2, fondo = $3, color_auto = $4, fondo_ajuste = $5 WHERE id = $6
+      RETURNING color_principal, color_botones, fondo, color_auto, fondo_ajuste`,
     [v.color(b.color_principal), v.color(b.color_botones), await validarFondo(db, req.usuario.id, b.fondo),
-      b.color_auto === undefined ? actual.color_auto : Boolean(b.color_auto), req.usuario.id]);
+      b.color_auto === undefined ? actual.color_auto : Boolean(b.color_auto),
+      b.fondo_ajuste === undefined ? actual.fondo_ajuste : v.unoDe(b.fondo_ajuste, ['llenar', 'completa'], 'El ajuste del fondo'),
+      req.usuario.id]);
     res.json(fila);
   });
 

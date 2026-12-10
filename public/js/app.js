@@ -978,8 +978,11 @@ function aplicarTema(p) {
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', p?.color_principal || '#1f4e79');
   if (p?.color_botones) raiz.setProperty('--boton', p.color_botones); else raiz.removeProperty('--boton');
   const fondo = urlFondo(p?.fondo);
+  // La imagen va en una capa fija del tamaño de la pantalla (ver body.con-fondo::before en el CSS)
   document.body.classList.toggle('con-fondo', Boolean(fondo));
-  document.body.style.backgroundImage = fondo ? `url("${fondo}")` : '';
+  document.body.classList.toggle('fondo-completa', p?.fondo_ajuste === 'completa');
+  if (fondo) document.body.style.setProperty('--fondo-app', `url("${fondo}")`);
+  else document.body.style.removeProperty('--fondo-app');
   // Los fondos "puntos" y "ondas" son patrones pequeños que se repiten
   document.body.classList.toggle('fondo-patron', /galeria:(puntos|ondas)/.test(p?.fondo || ''));
 }
@@ -992,7 +995,8 @@ async function vistaPersonalizar() {
    */
   const guardar = async (cambio) => {
     const datos = {
-      color_principal: yo.color_principal, color_botones: yo.color_botones, fondo: yo.fondo, color_auto: yo.color_auto, ...cambio,
+      color_principal: yo.color_principal, color_botones: yo.color_botones, fondo: yo.fondo, color_auto: yo.color_auto,
+      fondo_ajuste: yo.fondo_ajuste, ...cambio,
     };
     let mensaje = 'Guardado.';
     if (datos.color_auto && ('fondo' in cambio || cambio.color_auto)) {
@@ -1005,6 +1009,12 @@ async function vistaPersonalizar() {
     aviso(mensaje);
     router();
   };
+  // Cómo se ajusta la imagen a la pantalla
+  const ajustes = [['llenar', 'Llenar la pantalla'], ['completa', 'Ver la imagen completa']].map(([valor, texto]) => {
+    const r = h('input', { type: 'radio', name: 'ajuste', value: valor, checked: (yo.fondo_ajuste || 'llenar') === valor });
+    r.addEventListener('change', () => conCarga(r, () => guardar({ fondo_ajuste: valor })));
+    return h('label', {}, r, h('span', {}, texto));
+  });
   const auto = h('input', { type: 'checkbox', checked: yo.color_auto });
   auto.addEventListener('change', () => conCarga(auto, () => guardar({ color_auto: auto.checked })));
   return h('div', {},
@@ -1012,7 +1022,10 @@ async function vistaPersonalizar() {
     h('p', { class: 'sutil' }, 'Esto solo cambia cómo ves TÚ la app. Cada persona tiene sus propios colores. ',
       'El color y la imagen de cada bolsillo se cambian en Bolsillos.'),
     h('section', { class: 'tarjeta' }, h('h2', {}, 'Imagen de fondo de la app'),
-      selectorFondo(yo.fondo, imagenes, (f) => guardar({ fondo: f }))),
+      selectorFondo(yo.fondo, imagenes, (f) => guardar({ fondo: f })),
+      yo.fondo ? h('fieldset', { class: 'segmentado ajuste-fondo' }, h('legend', {}, '¿Cómo se ajusta a la pantalla?'), ajustes) : null,
+      yo.fondo ? h('small', { class: 'ayuda' }, '"Llenar" cubre toda la pantalla y puede recortar las orillas. ',
+        '"Completa" muestra toda la imagen y rellena los lados con una versión borrosa de ella.') : null),
     h('section', { class: 'tarjeta' }, h('h2', {}, 'Color principal'),
       h('p', { class: 'sutil' }, 'La barra de arriba, los enlaces y lo que está seleccionado.'),
       h('label', { class: 'casilla' }, auto, h('span', {}, 'Color automático según la imagen de fondo'),

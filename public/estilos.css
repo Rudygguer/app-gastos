@@ -366,9 +366,36 @@ details.tarjeta[open] > summary { margin-bottom: 14px; }
 .miniatura[aria-pressed="true"] { border-color: var(--azul); box-shadow: 0 0 0 2px var(--azul); }
 
 /* Fondo de toda la app: las tarjetas quedan blancas encima para que se lea bien */
-body.con-fondo { background-size: cover; background-position: center; background-attachment: fixed; }
-body.con-fondo.fondo-patron { background-size: auto; background-repeat: repeat; }
-body.con-fondo main { background: rgba(244, 246, 249, .88); border-radius: 16px; margin-top: 12px; }
+/* La imagen va en una capa FIJA del tamaño de la pantalla: así no se estira con el largo
+   de la página (en el celular "background-attachment: fixed" no funciona bien). */
+body.con-fondo::before, body.con-fondo::after {
+  content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background-image: var(--fondo-app); background-position: center; background-repeat: no-repeat;
+  background-size: cover;
+}
+body.con-fondo::after { display: none; }
+/* "Ver la imagen completa": la imagen entera encima de una copia borrosa que llena los lados */
+body.con-fondo.fondo-completa::before { filter: blur(24px) brightness(.9); transform: scale(1.1); }
+body.con-fondo.fondo-completa::after { display: block; background-size: contain; }
+/* Los patrones pequeños (puntos, ondas) se repiten */
+body.con-fondo.fondo-patron::before { background-size: auto; background-repeat: repeat; filter: none; transform: none; }
+body.con-fondo.fondo-patron::after { display: none; }
+
+/* Panel grande casi transparente para que se vea la imagen */
+body.con-fondo main { background: rgba(244, 246, 249, .22); border-radius: 16px; margin-top: 12px; }
+/* Tarjetas de "vidrio esmerilado": blanco translúcido con la imagen desenfocada detrás */
+body.con-fondo :is(.tarjeta:not(.bienvenida):not(.destacada), .bolsillo:not(.con-color):not(.con-imagen), .totales > div) {
+  background: rgba(255, 255, 255, .72);
+  border-color: rgba(255, 255, 255, .55);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  backdrop-filter: blur(14px) saturate(1.2);
+}
+body.con-fondo .tarjeta.bienvenida { -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+/* Títulos que quedan directamente sobre la imagen: un halo claro para que se lean */
+body.con-fondo :is(.titulo-vista h1, main > div > h2, .titulo-seccion h2, .fecha-grupo, main > div > p.sutil, section > h2) {
+  text-shadow: 0 0 6px rgba(255, 255, 255, .95), 0 0 14px rgba(255, 255, 255, .8);
+}
+.ajuste-fondo { margin-top: 14px; max-width: 420px; }
 
 @media (min-width: 768px) {
   .resumen-superior { align-items: start; }

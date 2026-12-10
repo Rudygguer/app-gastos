@@ -137,7 +137,7 @@ function limitar(req, accion) {
 
 const datosYo = (u) => ({
   id: u.id, usuario: u.usuario, es_admin: u.es_admin, debe_cambiar: u.debe_cambiar,
-  color_principal: u.color_principal, color_botones: u.color_botones, fondo: u.fondo, color_auto: u.color_auto,
+  color_principal: u.color_principal, color_botones: u.color_botones, fondo: u.fondo, color_auto: u.color_auto, fondo_ajuste: u.fondo_ajuste,
 });
 
 // ===========================================================================

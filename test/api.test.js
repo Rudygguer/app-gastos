@@ -524,3 +524,10 @@ test('color automático: viene activo y se guarda por usuario', async () => {
   assert.equal((await rudy('/api/preferencias', { metodo: 'PUT', datos: { fondo: 'galeria:bosque' } })).json.color_auto, false);
   assert.equal((await esposo('/api/yo')).json.color_auto, true, 'no afecta a otros usuarios');
 });
+
+test('ajuste de la imagen de fondo: llenar por defecto, se puede cambiar a completa', async () => {
+  assert.equal((await esposo('/api/yo')).json.fondo_ajuste, 'llenar');
+  assert.equal((await rudy('/api/preferencias', { metodo: 'PUT', datos: { fondo_ajuste: 'completa' } })).json.fondo_ajuste, 'completa');
+  assert.equal((await rudy('/api/preferencias', { metodo: 'PUT', datos: { fondo_ajuste: 'estirar' } })).status, 400);
+  assert.equal((await rudy('/api/preferencias', { metodo: 'PUT', datos: {} })).json.fondo_ajuste, 'completa', 'si no se envía, se conserva');
+});
