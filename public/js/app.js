@@ -975,6 +975,7 @@ function selectorFondo(actual, imagenes, alElegir) {
 function aplicarTema(p) {
   const raiz = document.documentElement.style;
   if (p?.color_principal) raiz.setProperty('--azul', p.color_principal); else raiz.removeProperty('--azul');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', p?.color_principal || '#1f4e79');
   if (p?.color_botones) raiz.setProperty('--boton', p.color_botones); else raiz.removeProperty('--boton');
   const fondo = urlFondo(p?.fondo);
   document.body.classList.toggle('con-fondo', Boolean(fondo));
@@ -985,28 +986,41 @@ function aplicarTema(p) {
 
 async function vistaPersonalizar() {
   const imagenes = await api('/imagenes');
+  /**
+   * Guarda las preferencias. Con "color automático" (como en Windows), cada vez que
+   * cambia la imagen de fondo se saca su color principal y se usa en la app.
+   */
   const guardar = async (cambio) => {
-    const p = await api('/preferencias', {
-      metodo: 'PUT',
-      datos: { color_principal: yo.color_principal, color_botones: yo.color_botones, fondo: yo.fondo, ...cambio },
-    });
+    const datos = {
+      color_principal: yo.color_principal, color_botones: yo.color_botones, fondo: yo.fondo, color_auto: yo.color_auto, ...cambio,
+    };
+    let mensaje = 'Guardado.';
+    if (datos.color_auto && ('fondo' in cambio || cambio.color_auto)) {
+      datos.color_principal = datos.fondo ? await colorDeImagen(urlFondo(datos.fondo)).catch(() => datos.color_principal) : null;
+      mensaje = datos.fondo ? '🎨 El color de la app se ajustó a la imagen.' : 'Guardado.';
+    }
+    const p = await api('/preferencias', { metodo: 'PUT', datos });
     Object.assign(yo, p);
     aplicarTema(yo);
-    aviso('Guardado.');
+    aviso(mensaje);
     router();
   };
+  const auto = h('input', { type: 'checkbox', checked: yo.color_auto });
+  auto.addEventListener('change', () => conCarga(auto, () => guardar({ color_auto: auto.checked })));
   return h('div', {},
     titulo('Personalizar'),
     h('p', { class: 'sutil' }, 'Esto solo cambia cómo ves TÚ la app. Cada persona tiene sus propios colores. ',
       'El color y la imagen de cada bolsillo se cambian en Bolsillos.'),
+    h('section', { class: 'tarjeta' }, h('h2', {}, 'Imagen de fondo de la app'),
+      selectorFondo(yo.fondo, imagenes, (f) => guardar({ fondo: f }))),
     h('section', { class: 'tarjeta' }, h('h2', {}, 'Color principal'),
       h('p', { class: 'sutil' }, 'La barra de arriba, los enlaces y lo que está seleccionado.'),
-      selectorColor(yo.color_principal, (c) => guardar({ color_principal: c }))),
+      h('label', { class: 'casilla' }, auto, h('span', {}, 'Color automático según la imagen de fondo'),
+        h('small', { class: 'ayuda' }, 'Como en Windows: al cambiar la imagen, el color de la app se ajusta a ella. Si eliges un color a mano, esto se desactiva.')),
+      selectorColor(yo.color_principal, (c) => guardar({ color_principal: c, color_auto: false }))),
     h('section', { class: 'tarjeta' }, h('h2', {}, 'Color de los botones'),
       h('p', {}, h('button', { type: 'button', class: 'boton boton-primario' }, 'Así se ve un botón')),
       selectorColor(yo.color_botones, (c) => guardar({ color_botones: c }), { textoDefecto: 'Igual al principal' })),
-    h('section', { class: 'tarjeta' }, h('h2', {}, 'Imagen de fondo de la app'),
-      selectorFondo(yo.fondo, imagenes, (f) => guardar({ fondo: f }))),
     imagenes.length ? h('section', { class: 'tarjeta' }, h('h2', {}, `Tus fotos (${imagenes.length} de 30)`),
       h('p', { class: 'sutil' }, 'Si borras una foto, se quita de donde la estés usando.'),
       h('div', { class: 'selector-fondo' }, imagenes.map((img) => {

@@ -303,6 +303,12 @@ const MIGRACIONES = [
       }
     },
   },
+  {
+    version: 3,
+    nombre: 'Color automático según la imagen de fondo',
+    // Como en Windows: si está activo, el color principal sale de la imagen de fondo de la app
+    sql: `ALTER TABLE usuarios ADD COLUMN color_auto BOOLEAN NOT NULL DEFAULT true;`,
+  },
 ];
 
 // ---------------------------------------------------------------------------

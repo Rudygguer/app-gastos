@@ -515,3 +515,12 @@ test('subir una imagen, usarla de fondo de un bolsillo y protegerla', async () =
   await rudy(`/api/imagenes/${sub.json.id}`, { metodo: 'DELETE' });
   assert.equal((await rudy('/api/bolsillos')).json.find((b) => b.id === bid).fondo, null);
 });
+
+test('color automático: viene activo y se guarda por usuario', async () => {
+  assert.equal((await esposo('/api/yo')).json.color_auto, true);
+  const r = await rudy('/api/preferencias', { metodo: 'PUT', datos: { color_principal: '#123456', color_auto: false } });
+  assert.equal(r.json.color_auto, false);
+  // Si no se envía, se conserva
+  assert.equal((await rudy('/api/preferencias', { metodo: 'PUT', datos: { fondo: 'galeria:bosque' } })).json.color_auto, false);
+  assert.equal((await esposo('/api/yo')).json.color_auto, true, 'no afecta a otros usuarios');
+});
