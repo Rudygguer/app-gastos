@@ -45,6 +45,10 @@ h3 { font-size: .95rem; margin: 0; }
 }
 .marca { color: var(--blanco); font-weight: 700; text-decoration: none; font-size: 1.1rem; }
 .nav-escritorio { display: none; }
+/* Enlace a la página de inicio con todas mis apps (rudygguer.github.io). */
+.volver-apps { display: inline-flex; align-items: center; min-height: 36px; padding: 0.25rem 0.75rem; border: 1px solid rgb(255 255 255 / 0.4); border-radius: 999px; color: var(--blanco); text-decoration: none; font-size: 0.85rem; font-weight: 600; white-space: nowrap; }
+.volver-apps + .marca { margin: 0 auto 0 12px; }
+.volver-apps:hover { background: rgb(255 255 255 / 0.15); }
 
 .nav-movil {
   position: fixed; bottom: 0; left: 0; right: 0; z-index: 10;
